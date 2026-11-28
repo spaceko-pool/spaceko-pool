@@ -22,6 +22,15 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
+      - name: Ranger les fichiers (si déposés à plat)
+        shell: bash
+        run: |
+          mkdir -p agent web supabase
+          for f in spaceko_live.py installer.iss icon.ico requirements.txt; do [ -f "$f" ] && mv "$f" agent/; done
+          [ -f index.html ] && mv index.html web/
+          [ -f schema.sql ] && mv schema.sql supabase/
+          ls -R agent web supabase
+
       - uses: actions/setup-python@v5
         with:
           python-version: '3.11'
