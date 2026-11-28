@@ -1,0 +1,428 @@
+<!DOCTYPE html>
+<html lang="fr">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Space KO Pool</title>
+<link href="https://fonts.googleapis.com/css2?family=Inter+Tight:wght@600;700&family=Inter:wght@400;500;600&display=swap" rel="stylesheet">
+<style>
+/* VOICE: outil entre amis, sobre et fiable, chiffres d'abord
+   IDEA: le carnet de comptes d'une table de poker entre potes
+   PICTURE: la liste des virements à faire, avec qui a payé et qui a confirmé
+   COLOUR and TYPE: acier, noir, blanc, rouge alarme, vert payé ; Inter Tight + Inter
+   LAYOUT: bandeau compte, cartes groupes, vue groupe en sections empilées */
+:root{color-scheme:light dark;--bg:light-dark(#eef1f3,#16191c);--panel:light-dark(#d5dbe0,#22272c);--card:light-dark(#fff,#1d2125);
+--ink:light-dark(#0b0d0f,#f2f4f5);--mute:light-dark(#5a6670,#9aa6b0);--red:#e8251a;--ok:light-dark(#0b7a43,#4fd18b);--line:light-dark(#c3ccd3,#343b42)}
+:root[data-theme=light]{color-scheme:light}:root[data-theme=dark]{color-scheme:dark}
+*{box-sizing:border-box;min-width:0}
+body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.55 Inter,system-ui,sans-serif;overflow-x:clip}
+h1,h2,h3{font-family:"Inter Tight",Inter,sans-serif;line-height:1.1;margin:0 0 10px;text-wrap:balance}
+h1{font-size:clamp(28px,4vw,40px)}h2{font-size:22px}h3{font-size:17px}
+.band{padding:clamp(20px,3vw,36px) max(5vw,16px)}.top{background:var(--panel)}
+.wrap{max-width:1100px;margin:0 auto}
+.muted{color:var(--mute);font-size:14px}
+.row{display:flex;flex-wrap:wrap;gap:10px;align-items:end}
+.grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,300px),1fr));gap:14px}
+.card{background:var(--card);border:1px solid var(--line);border-radius:10px;padding:16px}
+.card.click{cursor:pointer}.card.click:hover{border-color:var(--ink)}
+label{display:grid;gap:4px;font-size:13px;color:var(--mute);flex:1 1 180px}
+input,select,button,textarea{font:inherit;font-size:16px;min-height:44px;padding:8px 10px;border:1px solid var(--line);border-radius:6px;background:var(--card);color:var(--ink)}
+textarea{font:13px/1.4 ui-monospace,monospace;min-height:120px;width:100%}
+:focus-visible{outline:3px solid var(--red);outline-offset:1px}
+button{background:var(--ink);color:var(--bg);border:0;font-weight:600;cursor:pointer;padding-inline:16px}
+button.ghost{background:transparent;color:var(--ink);border:1px solid var(--line)}
+button.small{min-height:36px;font-size:14px;padding:4px 12px}
+button:disabled{opacity:.5;cursor:default}
+.tabs{display:flex;gap:6px;margin-bottom:14px}.tabs button{background:transparent;color:var(--mute);border:1px solid var(--line)}.tabs button.on{background:var(--ink);color:var(--bg)}
+.kpis{display:grid;grid-template-columns:repeat(auto-fit,minmax(150px,1fr));gap:12px;margin:14px 0 22px}
+.kpi{background:var(--card);border:1px solid var(--line);border-radius:8px;padding:12px}
+.kpi b{display:block;font:700 clamp(22px,3vw,28px)/1.1 "Inter Tight",sans-serif;white-space:nowrap}
+section.s{margin-top:28px}
+table{width:100%;border-collapse:collapse;background:var(--card);border-radius:8px;overflow:hidden;font-size:15px}
+th,td{padding:9px 10px;border-bottom:1px solid var(--line);text-align:left;vertical-align:top}
+th{font-size:12px;color:var(--mute);font-weight:600}
+td.n,th.n{text-align:right;white-space:nowrap;font-variant-numeric:tabular-nums}
+.pos{color:var(--ok)}.neg{color:var(--red)}
+.flag{color:#fff;background:var(--red);padding:2px 7px;border-radius:4px;font-size:12px;font-weight:600;white-space:nowrap}
+.okf{color:var(--ok);font-weight:600;font-size:13px}
+.pill{display:inline-block;border:1px solid var(--line);border-radius:99px;padding:1px 9px;font-size:13px;margin:2px 4px 2px 0}
+.err{background:var(--red);color:#fff;padding:10px 14px;border-radius:6px;margin:12px 0}
+.note{background:var(--card);border-left:4px solid var(--ok);padding:10px 14px;border-radius:6px;margin:12px 0}
+.code{font:600 22px/1 ui-monospace,monospace;letter-spacing:.1em}
+.scroll{overflow-x:auto}
+.cgu{max-height:340px;overflow:auto;font-size:14px}.cgu h3{font-size:15px;margin:14px 0 4px}
+.warn{border-left:4px solid var(--red);background:var(--card);padding:10px 14px;border-radius:6px;margin:10px 0;font-size:14px}
+a{color:inherit}
+@media(max-width:600px){table{font-size:13px}.stack thead{display:none}.stack tr{display:grid;padding-block:10px}.stack td{display:flow-root;border:0;padding:3px 0;padding-inline-start:8em;text-align:start}.stack td::before{content:attr(data-l);float:inline-start;width:7.5em;margin-inline-start:-8em;white-space:normal;color:var(--mute)}.stack td:empty{display:none}}
+</style><script>new MutationObserver(()=>{for(const c of document.querySelectorAll('.stack td:not([data-l])')){let i=0,p=c;while(p=p.previousElementSibling)i+=p.colSpan;c.dataset.l=c.closest('table').rows[0].cells[i]?.textContent||''}}).observe(document,{childList:true,subtree:true})</script>
+</head>
+<body>
+<section class="band top"><div class="wrap">
+  <div class="row" style="justify-content:space-between;align-items:center">
+    <h1 id="h">Space KO Pool</h1>
+    <div class="row" id="topbtns"></div>
+  </div>
+  <p class="muted" id="sub">Mutualise la chance des multiplicateurs entre amis. L'outil calcule et suit les règlements ; il ne touche jamais l'argent.</p>
+</div></section>
+<section class="band"><div class="wrap" id="app"></div></section>
+<footer class="band" style="padding-top:0"><div class="wrap"><details><summary class="muted">Conditions d'utilisation · jeu responsable : Joueurs Info Service 09 74 75 13 13</summary><div class="card cgu" id="cgufoot"></div></details></div></footer>
+<template id="cgu"><p>Version du 28 novembre 2026</p>
+<p><b>Éditeur :</b> [nom ou société de l'éditeur, adresse, adresse e-mail de contact]</p>
+<h3>1. Objet</h3>
+<p>Space KO Pool est un logiciel qui calcule, à partir des historiques de mains enregistrés sur l'ordinateur de l'utilisateur, les résultats de ses éliminations (KO) dans les tournois de poker à primes aléatoires (par exemple les « Space KO »). Il permet aussi à des groupes privés de joueurs de calculer et de suivre les montants qu'ils ont convenu de partager entre eux.</p>
+<h3>2. Ce que le service n'est pas</h3>
+<p>Space KO Pool :</p>
+<ul>
+<li>n'organise aucun jeu d'argent ;</li>
+<li>ne reçoit, ne détient et ne transfère aucune somme d'argent ;</li>
+<li>n'est pas partie aux accords passés entre les membres d'un groupe ;</li>
+<li>ne prélève aucune commission sur les sommes échangées entre eux.</li>
+</ul>
+<p>Les paiements éventuels se font directement entre les membres, par les moyens de leur choix.</p>
+<h3>3. Accords entre membres</h3>
+<p>Les règles de chaque groupe (type de mise en commun, seuil, part, plafond, fréquence, délai de paiement) sont choisies par ses membres, sous leur seule responsabilité. Les montants affichés par le logiciel sont des calculs indicatifs, fondés sur ces règles.</p>
+<p>L'éditeur ne garantit aucun paiement. Il ne peut être tenu responsable :</p>
+<ul>
+<li>d'un défaut ou d'un retard de paiement ;</li>
+<li>d'un désaccord entre membres ;</li>
+<li>des conséquences des règles choisies, en particulier de l'absence de plafond, qui peut créer des sommes très importantes entre membres.</li>
+</ul>
+<p>Pour information : en droit français, une dette de jeu n'ouvre en principe pas droit à une action en justice (article 1965 du Code civil).</p>
+<h3>4. Exactitude des calculs</h3>
+<p>Les résultats dépendent des historiques de mains produits par les sites de poker. Ils peuvent être incomplets ou erronés, par exemple en cas de mains manquantes ou de changement de format. Chaque utilisateur peut contrôler ses chiffres avec les relevés de son site de poker. L'éditeur ne garantit pas l'exactitude des calculs.</p>
+<h3>5. Règles des sites de poker</h3>
+<p>Chaque utilisateur est seul responsable du respect des conditions d'utilisation des sites de poker sur lesquels il joue. L'agent Space KO Pool lit les fichiers d'historique sur l'ordinateur de l'utilisateur et n'affiche aucune information pendant le jeu. Les résultats d'une journée ne sont consultables qu'à partir du lendemain.</p>
+<h3>6. Données personnelles</h3>
+<p><b>Données collectées :</b></p>
+<ul>
+<li>le prénom ou surnom ;</li>
+<li>les pseudos de jeu déclarés ;</li>
+<li>les résultats de KO : tournoi, identifiant de la main, prime, multiplicateur, montants ;</li>
+<li>pour vérifier les pseudos, l'identifiant des mains où d'autres membres de vos groupes sont assis à votre table, avec leurs pseudos ;</li>
+<li>l'état de connexion de l'agent, le nom de l'ordinateur et les noms des comptes Winamax présents sur cet ordinateur (pour détecter vos pseudos) ;</li>
+<li>les virements déclarés comme payés ou reçus.</li>
+</ul>
+<p>Les mains complètes ne sont pas transmises. Les pseudos des joueurs éliminés sont remplacés par une empreinte chiffrée.</p>
+<p><b>Qui voit ces données :</b> les autres membres des groupes dont l'utilisateur fait partie.</p>
+<p><b>Finalité :</b> le calcul et le suivi des accords de groupe.</p>
+<p><b>Durée de conservation :</b> tant que le compte est actif.</p>
+<p><b>Hébergement :</b> Supabase.</p>
+<p><b>Vos droits :</b> chaque utilisateur peut demander l'accès à ses données, leur correction ou leur suppression en écrivant à [adresse de contact].</p>
+<h3>7. Majorité et jeu responsable</h3>
+<p>Le service est réservé aux personnes majeures (18 ans ou plus) autorisées à jouer aux jeux d'argent. Les jeux d'argent comportent des risques : dépendance, isolement, endettement.</p>
+<p>Si besoin, appelez <b>Joueurs Info Service au 09 74 75 13 13</b> (appel non surtaxé).</p>
+<h3>8. Compte</h3>
+<p>Le jeton personnel donne accès au compte : il doit rester confidentiel. L'éditeur peut suspendre un compte en cas d'usage abusif ou frauduleux.</p>
+<h3>9. Modifications</h3>
+<p>Ces conditions peuvent évoluer. En cas de modification importante, une nouvelle acceptation sera demandée.</p>
+<h3>10. Droit applicable</h3>
+<p>Les présentes conditions sont soumises au droit français.</p></template>
+
+<script>
+{
+// ===== À remplir une fois par la personne qui héberge le service =====
+const CGU_VERSION = '2026-11-28';   // doit correspondre à la version enregistrée sur le serveur
+const SERVER_URL = '__SERVER_URL__';   // rempli automatiquement à la publication
+const PUBLIC_KEY = '__PUBLIC_KEY__';   // rempli automatiquement à la publication
+// =====================================================================
+const $ = id => document.getElementById(id);
+const esc = v => String(v ?? '').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+const eur = v => (v < 0 ? '−' : '') + Math.abs(+v || 0).toLocaleString('fr-FR',{minimumFractionDigits:2,maximumFractionDigits:2}) + ' €';
+const sgn = v => `<span class="${v >= 0 ? 'pos' : 'neg'}">${v > 0 ? '+' : ''}${eur(v)}</span>`;
+const store = {get(k){try{return localStorage.getItem('skp3_'+k)||''}catch(e){return ''}}, set(k,v){try{v?localStorage.setItem('skp3_'+k,v):localStorage.removeItem('skp3_'+k)}catch(e){}}};
+const cfgv = v => v.startsWith('__') ? '' : v;
+const S = {url: cfgv(SERVER_URL) || store.get('url'), key: cfgv(PUBLIC_KEY) || store.get('key'), tok: store.get('tok'), view: 'home', gid: null, report: null, msg: ''};
+const INVITE = (location.hash.match(/^#rejoindre-([A-Za-z0-9]{6,10})$/) || [])[1]?.toUpperCase() || '';
+const inviteLink = code => location.origin + location.pathname + '#rejoindre-' + code;
+const today = () => new Date().toLocaleDateString('sv-SE', {timeZone:'Europe/Paris'});
+const addDays = (d, n) => { const x = new Date(d + 'T12:00:00Z'); x.setUTCDate(x.getUTCDate() + n); return x.toISOString().slice(0,10); };
+const fmtD = d => d ? new Date(d.length === 10 ? d + 'T12:00:00Z' : d).toLocaleDateString('fr-FR', {timeZone:'Europe/Paris'}) : '';
+
+async function rpc(fn, body) {
+  const h = {apikey: S.key, 'Content-Type': 'application/json'};
+  if (S.key.startsWith('eyJ')) h.Authorization = 'Bearer ' + S.key;
+  const r = await fetch(S.url.replace(/\/$/, '') + '/rest/v1/rpc/' + fn, {method:'POST', headers:h, body:JSON.stringify(body)});
+  const t = await r.text(); let j = null; try { j = t ? JSON.parse(t) : null; } catch (e) {}
+  if (!r.ok) throw new Error((j && (j.message || j.hint)) || ('erreur ' + r.status));
+  return j;
+}
+const flash = (m, ok) => { S.msg = m ? `<div class="${ok ? 'note' : 'err'}">${esc(m)}</div>` : ''; };
+// En cas d'erreur, on affiche le message sans redessiner la page : les champs déjà remplis sont conservés
+async function act(fn) {
+  try { await fn(); }
+  catch (e) {
+    S.msg = ''; const app = $('app'); app.querySelector(':scope > .err, :scope > .note')?.remove();
+    const d = document.createElement('div'); d.className = 'err'; d.textContent = e.message; app.prepend(d);
+    d.scrollIntoView({block: 'nearest'});
+  }
+}
+
+// ---------------------------------------------------------------- écrans
+function vServer() {
+  return `<div class="card"><h2>Connexion au service</h2><p class="muted">Adresse et clé publique fournies par la personne qui héberge le service.</p>
+  <form id="fs" class="row"><label>Adresse du serveur<input id="su" placeholder="https://xxxx.supabase.co" value="${esc(S.url)}"></label>
+  <label>Clé publique<input id="sk" value="${esc(S.key)}"></label><button>Continuer</button></form></div>`;
+}
+
+function vLogin() {
+  const t = S.tab || 'new';
+  return `${INVITE ? '<div class="note">Tu as été invité à rejoindre un groupe. Crée ton compte en 10 secondes, puis installe l\'agent.</div>' : ''}
+  <div class="tabs"><button class="${t === 'new' ? 'on' : ''}" data-tab="new">Créer mon compte</button><button class="${t === 'old' ? 'on' : ''}" data-tab="old">J'ai déjà un compte</button></div>
+  ${t === 'new' ? `<div class="card"><h2>Créer mon compte</h2>
+    <form id="fr"><div class="row"><label>Ton prénom ou surnom<input id="rn" required autocomplete="given-name"></label>
+    ${INVITE ? `<input type="hidden" id="ri" value="${esc(INVITE)}">` : `<label>Code d'invitation (facultatif)<input id="ri" placeholder="ex. 3F9A21C7" style="text-transform:uppercase"></label>`}</div>
+    <p class="muted">Pas besoin de saisir tes pseudos : l'agent les détecte tout seul sur ton PC et les vérifie dans tes historiques.</p>
+    <details><summary class="muted">Lire les conditions d'utilisation</summary><div class="card cgu">${$('cgu').innerHTML}</div></details>
+    <label style="display:flex;flex-direction:row;gap:10px;align-items:flex-start;color:var(--ink);font-size:15px;margin:12px 0"><input type="checkbox" id="rcgu" required style="min-height:22px;width:22px;margin-top:2px">
+    <span>J'ai 18 ans ou plus et j'accepte les conditions d'utilisation. Je comprends que l'outil calcule et suit des accords entre joueurs, sans garantir aucun paiement.</span></label>
+    <button>Créer le compte</button></form></div>`
+  : `<div class="card"><h2>Se connecter</h2><form id="fl" class="row"><label>Jeton du compte<input id="lt" required></label><button>Entrer</button></form>
+    <p class="muted">Le jeton se trouve dans ton espace, rubrique « Me connecter sur un autre appareil », sur l'appareil où tu as créé ton compte.</p></div>`}`;
+}
+
+function vInstall(first) {
+  const p = S.pairing;
+  return `<div class="card"><h2>${first ? `Compte créé${S.newGroup ? `, tu as rejoint « ${esc(S.newGroup)} »` : ''}` : 'Installer l\'agent sur ce PC'}</h2>
+  <p>Dernière étape : l'agent lit tes historiques Winamax pendant que tu joues. Il tourne en arrière-plan, sans rien afficher en jeu.</p>
+  <div class="row" style="margin:14px 0"><button id="dl" class="${p ? 'ghost' : ''}">${p ? 'Télécharger à nouveau' : 'Télécharger et installer l\'agent'}</button>${first && !p ? '<button class="ghost" id="gohome">Plus tard</button>' : ''}</div>
+  ${p ? `<ol><li>Ouvre le fichier téléchargé <b>SpaceKO_Setup_${esc(p.code)}.exe</b>.</li>
+    <li>Si Windows affiche « Windows a protégé votre ordinateur » : <b>Informations complémentaires</b> puis <b>Exécuter quand même</b>.</li>
+    <li>C'est tout. Un point <b style="color:var(--ok)">vert</b> près de l'horloge indique que l'agent fonctionne. Tes pseudos apparaissent ici dans la minute.</li></ol>
+    <p class="muted">Si l'agent te demande un code : <b class="code" style="font-size:16px">${esc(p.code)}</b> (valable 24 h, utilisable une fois).</p>
+    ${first ? '<button id="gohome">Accéder à mon espace</button>' : ''}` : ''}
+  <p class="muted">Windows uniquement pour l'instant.</p></div>`;
+}
+
+async function startInstall() {
+  const p = await rpc('create_pairing', {p_token: S.tok});
+  S.pairing = p;
+  const a = document.createElement('a');
+  a.href = 'SpaceKO_Setup.exe'; a.download = `SpaceKO_Setup_${p.code}.exe`;
+  document.body.appendChild(a); a.click(); a.remove();
+}
+
+function vHome() {
+  const me = S.me;
+  if (!me) return '<p class="muted">Chargement…</p>';
+  const h = me.agent_vu ? (Date.now() - new Date(me.agent_vu)) / 36e5 : null;
+  return `<div class="grid">
+    <div class="card"><h3>Mon compte</h3><p><b>${esc(me.joueur)}</b></p>
+      <p>${me.pseudos.length ? me.pseudos.map(p => `<span class="pill">${esc(p.pseudo)} ${PSEUDO_BADGE(p)}</span>`).join('') : '<span class="muted">Tes pseudos apparaîtront ici dès que l\'agent sera installé.</span>'}</p>
+      <details><summary class="muted">Comment mes pseudos sont-ils vérifiés ?</summary><p class="muted">
+      <b>Vérifié</b> : ton agent a trouvé des historiques où ce pseudo reçoit ses propres cartes. Tes KO ne comptent qu'à partir de là.<br>
+      <b>Confirmé par témoin</b> : l'agent d'un autre membre t'a vu assis à sa table sur une main que ton agent a aussi enregistrée avec tes cartes. C'est la preuve la plus forte, impossible à imiter avec un faux fichier.<br>
+      <b>Contesté</b> : deux comptes ont fait vérifier le même pseudo. Les KO sont gelés jusqu'à ce qu'un témoin tranche, et la revendication perdante est alors supprimée automatiquement.</p></details>
+      <p class="muted">Agent : ${h === null ? '<span class="flag">jamais connecté</span>' : h < 1 ? '<span class="okf">actif</span>' : 'vu il y a ' + (h < 48 ? Math.round(h) + ' h' : Math.round(h / 24) + ' j')}</p>
+      <form id="fap" class="row"><label>Ajouter un pseudo<input id="apn"></label><button class="ghost small">Ajouter</button></form>
+      <div class="row" style="margin-top:10px"><button class="${h === null ? '' : 'ghost '}small" id="goinstall">${h === null ? 'Installer l\'agent' : 'Installer l\'agent sur un autre PC'}</button></div>
+      <details style="margin-top:8px"><summary class="muted">Me connecter sur un autre appareil</summary><p class="muted">Copie ce jeton et colle-le dans « J'ai déjà un compte » sur l'autre appareil. Garde-le secret.</p>
+      <p class="code" style="font-size:13px;word-break:break-all">${esc(S.tok)}</p></details></div>
+    <div class="card"><h3>Rejoindre un groupe</h3><form id="fj" class="row"><label>Code d'invitation<input id="jc" style="text-transform:uppercase"></label><button>Rejoindre</button></form>
+      <h3 style="margin-top:20px">Créer un groupe</h3><form id="fc"><div class="row"><label>Nom du groupe<input id="cn" required></label>
+      <label>Buy-in moyen joué (€)<input id="cabi" type="number" min="1" step="1" value="20" required></label></div>
+      <div class="row" style="margin-top:8px"><label>Réglage<select id="cpre">${PRESET_OPTS('equilibre')}</select></label><button class="ghost">Créer</button></div>${NOCAP_BOX('cnocap', false)}</form>
+      <p class="muted">${esc(PRESETS.equilibre.d)} Tu en deviens l'admin et pourras tout modifier ensuite.</p></div>
+  </div>
+  <section class="s"><h2>Mes groupes</h2>${me.groupes.length ? `<div class="grid">${me.groupes.map(g => `
+    <div class="card click" data-g="${esc(g.id)}"><h3>${esc(g.nom)}</h3><p class="muted">${g.membres} membre${g.membres > 1 ? 's' : ''} · ${g.role === 'admin' ? 'admin' : 'membre'}${g.depart_demande ? ' · départ demandé' : ''}</p></div>`).join('')}</div>`
+    : '<p class="muted">Aucun groupe pour l\'instant : crée le tien ou rejoins celui d\'un ami avec son code.</p>'}</section>`;
+}
+
+const PRESETS = {
+  equilibre: {n: 'Équilibré (conseillé)', d: 'Les KO à 10x et plus sont mis en commun, plafonnés à 20 fois le buy-in moyen. Peu de virements, la grosse variance est lissée.'},
+  leger: {n: 'Léger', d: 'La moitié des 100x seulement est mise en commun. Presque aucun virement : une simple assurance contre le coup extrême.'},
+  lissage: {n: 'Lissage max', d: 'Swap total : chacun touche l\'EV de ses bounties, écart plafonné à 20 fois le buy-in moyen par KO. Variance minimale, virements chaque semaine.'}};
+const PRESET_OPTS = cur => Object.entries(PRESETS).map(([k,v]) => `<option value="${k}" ${k === cur ? 'selected' : ''}>${esc(v.n)}</option>`).join('');
+const NOCAP_WARN = '<div class="warn"><b>Sans plafond</b>, un seul gros hit peut créer des sommes très importantes entre membres (un 100x peut dépasser plusieurs dizaines de milliers d\'euros). L\'outil ne garantit aucun paiement : c\'est au groupe de s\'assurer que chacun pourra tenir ses engagements.</div>';
+const NOCAP_BOX = (id, on) => `<label style="display:flex;flex-direction:row;gap:10px;align-items:center;color:var(--ink);font-size:15px;margin-top:8px"><input type="checkbox" id="${id}" ${on ? 'checked' : ''} style="min-height:22px;width:22px"> Sans plafond (déconseillé)</label><div id="${id}w">${on ? NOCAP_WARN : ''}</div>`;
+const PSEUDO_BADGE = p => p.temoin ? '<span class="okf">confirmé par témoin</span>'
+  : p.proprietaire ? '<span class="okf">vérifié</span>'
+  : p.verifie ? '<span class="flag">contesté</span>'
+  : `<span class="muted">en attente${p.conteste ? ', revendiqué aussi par un autre compte' : ''}</span>`;
+const PAY_TXT = r => `${r.delai_h ?? 72} h pour payer${+(r.report_min ?? 0) > 0 ? `, virements de moins de ${eur(r.report_min)} reportés` : ''}`;
+const RULE_TXT = r => r.type === 'swap'
+  ? `Swap total : chacun reçoit l'EV de ses bounties${r.plafond ? `, écart plafonné à ${eur(r.plafond)} par KO` : ', sans plafond'}`
+  : `Jackpot : ${Math.round((r.part ?? 1) * 100)} % des KO à ${r.seuil ?? 10}x et plus mis en commun${r.plafond ? `, plafonné à ${eur(r.plafond)} par KO` : ', sans plafond'}, réparti au prorata de l'EV`;
+
+function vGroup() {
+  const R = S.report;
+  if (!R) return '<p class="muted">Chargement…</p>';
+  const g = R.groupe, r = g.regle, admin = R.mon_role === 'admin';
+  const ms = R.membres, open = R.periodes;
+  const tEv = ms.reduce((s,m) => s + +m.ev, 0), tCash = ms.reduce((s,m) => s + +m.cash, 0), pot = ms.reduce((s,m) => s + +m.base_pool, 0);
+  const pb = R.verifications.filter(v => v.statut !== 'confirmé');
+  const mine = open.flatMap(p => p.virements.filter(v => (v.de_id === R.moi && !v.paye_le) || (v.vers_id === R.moi && !v.confirme_le)));
+  const fin = new Date(R.jusqu_au); fin.setMinutes(fin.getMinutes() - 1);
+  const me = ms.find(m => m.player_id === R.moi);
+  const NAME = id => (ms.find(m => m.player_id === id) || {}).name || 'ancien membre';
+  return `<p><a href="#" id="back">← Mes groupes</a></p>
+  <h2>${esc(g.nom)}</h2><p class="muted"><b>${esc(PRESETS[r.preset]?.n.replace(' (conseillé)', '') || 'Réglage personnalisé')}</b> · ${esc(RULE_TXT(r))} · règlement ${r.frequence === 'mensuel' ? 'mensuel' : 'hebdomadaire'} · ${esc(PAY_TXT(r))}</p>
+  ${r.plafond == null ? '<div class="warn">Ce groupe fonctionne <b>sans plafond</b> : un seul gros hit peut créer des sommes très importantes entre membres. L\'outil ne garantit aucun paiement.</div>' : ''}
+  ${me && me.depart_demande ? '<div class="note">Tu as demandé à quitter ce groupe : ton départ sera effectif à la prochaine clôture. Tes KO comptent jusque-là.</div>' : ''}
+  ${mine.length ? `<div class="err">Tu as ${mine.length} virement${mine.length > 1 ? 's' : ''} à traiter, voir « Règlements » plus bas.</div>` : ''}
+  <form id="fp" class="row" style="margin-top:14px"><label>Du<input type="date" id="pdu" value="${esc(S.du)}"></label><label>Au<input type="date" id="pau" value="${esc(S.au)}"></label><button class="ghost">Afficher</button></form>
+  <p class="muted">Période en cours, non clôturée, données jusqu'au ${esc(fin.toLocaleDateString('fr-FR', {timeZone:'Europe/Paris'}))} inclus. Les données du jour ne sont jamais affichées.</p>
+  <div class="kpis">
+    <div class="kpi"><span class="muted">Mon solde si on clôturait</span><b>${me ? sgn(+me.net) : '–'}</b></div>
+    <div class="kpi"><span class="muted">EV bounties du groupe</span><b>${eur(tEv)}</b></div>
+    <div class="kpi"><span class="muted">Cash réel</span><b>${eur(tCash)}</b></div>
+    <div class="kpi"><span class="muted">${r.type === 'swap' ? 'Écart total à répartir' : 'Pot mutualisé'}</span><b>${eur(r.type === 'swap' ? tCash - tEv : pot)}</b></div>
+  </div>
+  <h3>Membres</h3><div class="scroll"><table class="stack"><thead><tr><th>Membre</th><th class="n">KO</th><th class="n">Hits</th><th class="n">Cash</th><th class="n">EV</th><th class="n">Écart</th><th class="n">Solde pool</th><th class="n">Report</th><th>Fiabilité</th><th>Agent</th>${admin ? '<th></th>' : ''}</tr></thead><tbody>
+  ${ms.map(m => { const f = m.fiabilite || {}; const h = m.agent_vu ? (Date.now() - new Date(m.agent_vu)) / 36e5 : null;
+    return `<tr><td><b>${esc(m.name)}</b>${m.role === 'admin' ? ' <span class="muted">admin</span>' : ''}<br>${(m.pseudos || []).map(p => `<span class="pill" style="font-size:12px">${esc(p.pseudo)} ${PSEUDO_BADGE(p)}</span>`).join('')}${m.en_attente ? `<br><span class="muted">${m.en_attente} KO en attente de vérification du pseudo</span>` : ''}${m.depart_demande ? '<br><span class="muted">départ à la prochaine clôture</span>' : ''}${m.non_resolus ? `<br><span class="muted">${m.non_resolus} KO non résolu(s)</span>` : ''}</td>
+    <td class="n">${m.kos}</td><td class="n">${m.n_hits}</td><td class="n">${eur(m.cash)}</td><td class="n">${eur(m.ev)}</td><td class="n">${sgn(m.cash - m.ev)}</td><td class="n"><b>${sgn(+m.net)}</b></td><td class="n">${m.report ? sgn(+m.report) : ''}</td>
+    <td>${f.dus ? `${f.payes}/${f.dus} payés${f.delai_h != null ? `, ${f.delai_h} h en moy.` : ''}${f.en_retard ? ` <span class="flag">${f.en_retard} en retard</span>` : ''}` : '<span class="muted">pas encore</span>'}</td>
+    <td>${h === null ? '<span class="flag">jamais</span>' : h < 1 ? '<span class="okf">actif</span>' : h < 48 ? `il y a ${Math.round(h)} h` : `<span class="flag">il y a ${Math.round(h / 24)} j</span>`}${m.envois_tardifs ? `<br><span class="muted">${m.envois_tardifs} envoi(s) tardif(s)</span>` : ''}</td>
+    ${admin ? `<td>${m.player_id !== R.moi ? (m.depart_demande ? '' : S.confirmRm === m.player_id ? `<button class="small" data-rm="${esc(m.player_id)}">Confirmer</button>` : `<button class="ghost small" data-rmask="${esc(m.player_id)}">Retirer</button>`) : ''}</td>` : ''}</tr>`; }).join('')}
+  </tbody></table></div>
+  <p class="muted">Report : petits montants reportés d'une clôture à l'autre (positif = à recevoir). Un membre retiré ou qui part reste dans le calcul jusqu'à la clôture suivante.</p>
+
+  <section class="s"><h3>Vérification croisée</h3><p class="muted">${R.verifications.length} KO de membres vus par d'autres membres, ${R.verifications.length - pb.length} confirmés.</p>
+  ${pb.length ? `<div class="scroll"><table class="stack"><thead><tr><th>Statut</th><th>Membre</th><th>Vu par</th><th>Tournoi</th><th>Date</th><th class="n">Mult. vu</th></tr></thead><tbody>
+    ${pb.map(v => `<tr><td><span class="flag">${esc(v.statut)}</span></td><td>${esc(v.membre)} (${esc(v.pseudo)})</td><td>${esc(v.vu_par)}</td><td>${esc(v.tournoi)}</td><td>${esc(fmtD(v.hand_ts))}</td><td class="n">${esc(v.mult_observe ?? '?')}x</td></tr>`).join('')}
+    </tbody></table></div>` : '<p class="okf">Aucune anomalie.</p>'}</section>
+
+  <section class="s"><h3>Règlements</h3>${open.length ? open.map(p => `<div class="card" style="margin-bottom:12px">
+    <p><b>Du ${esc(fmtD(p.du))} au ${esc(fmtD(p.au))}</b> <span class="muted">· clôturé le ${esc(fmtD(p.cloture_le))}</span></p>
+    ${p.virements.length ? `<div class="scroll"><table class="stack"><thead><tr><th>De</th><th>Vers</th><th class="n">Montant</th><th>État</th><th></th></tr></thead><tbody>
+    ${p.virements.map(v => `<tr><td>${esc(v.de)}</td><td>${esc(v.vers)}</td><td class="n"><b>${eur(v.montant)}</b></td>
+      <td>${v.confirme_le ? '<span class="okf">reçu, confirmé</span>' : v.paye_le ? 'payé, à confirmer' : v.en_retard ? '<span class="flag">en retard</span>' : `<span class="neg">à payer avant le ${esc(new Date(v.limite).toLocaleString('fr-FR', {timeZone:'Europe/Paris', day:'2-digit', month:'2-digit', hour:'2-digit', minute:'2-digit'}))}</span>`}</td>
+      <td>${v.de_id === R.moi && !v.paye_le ? `<button class="small" data-pay="${v.id}">J'ai payé</button>` : ''}${v.vers_id === R.moi && !v.confirme_le ? `<button class="small" data-rcv="${v.id}">Bien reçu</button>` : ''}</td></tr>`).join('')}
+    </tbody></table></div>` : '<p class="muted">Aucun virement sur cette période.</p>'}
+    ${p.reports && Object.keys(p.reports).length ? `<p class="muted">Reporté à la clôture suivante : ${Object.entries(p.reports).map(([id, a]) => `${esc(NAME(id))} ${sgn(+a)}`).join(', ')}</p>` : ''}</div>`).join('') : '<p class="muted">Aucune période clôturée pour l\'instant.</p>'}</section>
+
+  ${admin ? `<section class="s"><h3>Admin</h3><div class="grid">
+    <div class="card"><p class="muted">Lien d'invitation à envoyer à tes amis : ils créent leur compte et installent l'agent en 3 clics.</p>
+      <p style="word-break:break-all"><b>${esc(inviteLink(g.invitation))}</b></p>
+      <div class="row"><button class="small" id="copyinv">Copier le lien</button><button class="ghost small" id="newinv">Nouveau lien</button></div>
+      <p class="muted">Code seul, si besoin : <span class="code" style="font-size:15px">${esc(g.invitation)}</span>. Un nouveau lien désactive l'ancien.</p>
+      <h3 style="margin-top:20px">Clôturer une période</h3>
+      <p class="muted">Fige le calcul de la période affichée (${esc(fmtD(S.du))} → ${esc(fmtD(S.au))}), génère les virements, reporte les petits montants et rend effectifs les départs demandés. Irréversible.</p>
+      ${S.confirmClose ? `<div class="row"><button id="close2">Confirmer la clôture</button><button class="ghost" id="close0">Annuler</button></div>` : `<button id="close1">Clôturer cette période</button>`}</div>
+    <div class="card"><h3>Règle du groupe</h3>
+      <form id="fpre"><div class="row"><label>Réglage prêt à l'emploi<select id="ppre">${PRESET_OPTS(r.preset in PRESETS ? r.preset : 'equilibre')}</select></label>
+      <label>Buy-in moyen (€)<input id="pabi" type="number" min="1" step="1" value="${esc(r.abi ?? 20)}"></label></div>
+      <p class="muted" id="pdesc">${esc((PRESETS[r.preset] || PRESETS.equilibre).d)}</p>${NOCAP_BOX('pnocap', r.preset !== 'perso' && r.sans_plafond)}
+      <button class="ghost">Appliquer ce réglage</button></form>
+      <details style="margin-top:14px"${r.preset === 'perso' ? ' open' : ''}><summary class="muted">Réglage personnalisé</summary><form id="fru" style="margin-top:8px">
+      <div class="row"><label>Type<select id="rt"><option value="jackpot" ${r.type !== 'swap' ? 'selected' : ''}>Jackpot (gros hits en commun)</option><option value="swap" ${r.type === 'swap' ? 'selected' : ''}>Swap total (chacun à l'EV)</option></select></label>
+      <label>Seuil d'un hit<select id="rs">${[3,10,100].map(x => `<option value="${x}" ${+(r.seuil ?? 10) === x ? 'selected' : ''}>${x}x et plus</option>`).join('')}</select></label></div>
+      <div class="row"><label>Part mise en commun<select id="rp2">${[1,.75,.5].map(x => `<option value="${x}" ${+(r.part ?? 1) === x ? 'selected' : ''}>${x * 100} %</option>`).join('')}</select></label>
+      <label>Plafond par KO (€, vide = aucun)<input id="rpl" type="number" min="0" step="50" value="${esc(r.plafond ?? '')}"></label></div><div id="rplw">${r.preset === 'perso' && r.plafond == null ? NOCAP_WARN : ''}</div>
+      <div class="row"><label>Fréquence des règlements<select id="rf"><option value="hebdo" ${r.frequence !== 'mensuel' ? 'selected' : ''}>Chaque semaine</option><option value="mensuel" ${r.frequence === 'mensuel' ? 'selected' : ''}>Chaque mois</option></select></label>
+      <label>Délai pour payer (h)<input id="rdl" type="number" min="12" step="12" value="${esc(r.delai_h ?? 72)}"></label>
+      <label>Report sous (€)<input id="rmin" type="number" min="0" step="1" value="${esc(r.report_min ?? 10)}"></label></div>
+      <p class="muted">Le plafond limite ce qu'un seul gros hit peut faire devoir aux autres. Fortement conseillé entre amis.</p>
+      <button class="ghost">Enregistrer la règle</button></form></details></div>
+  </div></section>` : me && me.depart_demande ? '' : `<section class="s">${S.confirmLeave ? `<p class="muted">Ton départ sera effectif à la prochaine clôture : tu restes redevable de la période en cours, et tes KO comptent jusque-là.</p><div class="row"><button id="leave">Confirmer le départ</button><button class="ghost" id="leave0">Annuler</button></div>` : `<button class="ghost" id="leaveask">Quitter ce groupe</button>`}</section>`}`;
+}
+
+// ---------------------------------------------------------------- rendu + événements
+async function loadHome() { S.me = await rpc('my_groups', {p_token: S.tok}); }
+async function loadGroup() { S.report = await rpc('group_report', {p_token: S.tok, p_group: S.gid, p_du: S.du || null, p_au: S.au || null}); }
+function defaultPeriod(rep) {
+  const last = rep && rep.periodes[0];
+  S.du = last ? addDays(last.au, 1) : addDays(today(), -7);
+  S.au = addDays(today(), -1);
+  if (S.du > S.au) S.du = S.au;
+}
+
+function render() {
+  const app = $('app');
+  $('topbtns').innerHTML = S.tok && S.url ? `<button class="ghost small" id="logout">Se déconnecter</button>` : '';
+  let html;
+  if (!S.url || !S.key) html = vServer();
+  else if (S.newTok) html = vInstall(true);
+  else if (S.view === 'install') html = vInstall(false);
+  else if (!S.tok) html = vLogin();
+  else if (S.view === 'group') html = vGroup();
+  else html = vHome();
+  app.innerHTML = S.msg + html;
+}
+
+document.addEventListener('change', e => {
+  if (e.target.id === 'ppre' && $('pdesc')) $('pdesc').textContent = PRESETS[e.target.value].d;
+  if (e.target.id === 'cnocap' || e.target.id === 'pnocap') $(e.target.id + 'w').innerHTML = e.target.checked ? NOCAP_WARN : '';
+});
+document.addEventListener('input', e => {
+  if (e.target.id === 'rpl') $('rplw').innerHTML = e.target.value === '' ? NOCAP_WARN : '';
+});
+document.addEventListener('submit', e => {
+  e.preventDefault(); const id = e.target.id; flash('');
+  act(async () => {
+    if (id === 'fs') { S.url = $('su').value.trim(); S.key = $('sk').value.trim(); store.set('url', S.url); store.set('key', S.key); }
+    if (id === 'fl') { S.tok = $('lt').value.trim(); await loadHome(); store.set('tok', S.tok); }
+    if (id === 'fr') {
+      const ps = [];
+      if (!$('rcgu').checked) throw new Error('Il faut accepter les conditions d\'utilisation.');
+      const res = await rpc('register', {p_name: $('rn').value, p_pseudos: ps, p_invite: $('ri').value.trim() || null, p_cgu: CGU_VERSION});
+      S.newTok = res.jeton; S.newGroup = res.groupe; S.tok = res.jeton; store.set('tok', S.tok);
+    }
+    if (id === 'fj') { const g = await rpc('join_group', {p_token: S.tok, p_invite: $('jc').value}); flash(`Tu as rejoint « ${g.nom} ». Tes KO y compteront à partir de demain.`, true); await loadHome(); }
+    if (id === 'fc') { const g = await rpc('create_group', {p_token: S.tok, p_name: $('cn').value, p_preset: $('cpre').value, p_abi: +$('cabi').value, p_sans_plafond: $('cnocap').checked}); await openGroup(g.id); flash(`Groupe créé. Envoie le code ${g.invitation} à tes amis. Les KO de chacun comptent à partir du lendemain de son arrivée.`, true); }
+    if (id === 'fap') { await rpc('add_pseudo', {p_token: S.tok, p_pseudo: $('apn').value}); flash('Pseudo ajouté.', true); await loadHome(); }
+    if (id === 'fpre') { await rpc('admin_group', {p_token: S.tok, p_group: S.gid, p_action: 'preset', p_value: {preset: $('ppre').value, abi: +$('pabi').value, sans_plafond: $('pnocap').checked}}); flash('Réglage appliqué. Il compte pour les prochaines clôtures.', true); await loadGroup(); }
+    if (id === 'fp') { S.du = $('pdu').value; S.au = $('pau').value; await loadGroup(); }
+    if (id === 'fru') {
+      const pl = $('rpl').value;
+      await rpc('admin_group', {p_token: S.tok, p_group: S.gid, p_action: 'regle', p_value: {type: $('rt').value, seuil: +$('rs').value, part: +$('rp2').value, plafond: pl ? +pl : null, frequence: $('rf').value, delai_h: +$('rdl').value || 72, report_min: +$('rmin').value || 0}});
+      flash('Règle enregistrée. Elle s\'applique aux prochaines clôtures.', true); await loadGroup();
+    }
+    render();
+  });
+});
+
+async function openGroup(id) { S.gid = id; S.view = 'group'; S.du = S.au = ''; await loadGroup(); defaultPeriod(S.report); await loadGroup(); }
+
+document.addEventListener('click', e => {
+  const t = e.target.closest('button,a,.card.click'); if (!t) return;
+  const d = t.dataset;
+  if (t.tagName === 'A' && t.hasAttribute('download')) return;
+  if (t.id === 'back') e.preventDefault();
+  if (t.tagName === 'BUTTON' && t.form) return;   // boutons de formulaire : gérés par submit
+  act(async () => {
+    if (d.tab) { S.tab = d.tab; flash(''); }
+    else if (d.g) { flash(''); await openGroup(d.g); }
+    else if (t.id === 'back') { S.view = 'home'; S.report = null; flash(''); await loadHome(); }
+    else if (t.id === 'logout') { S.tok = ''; store.set('tok', ''); S.view = 'home'; S.me = null; flash(''); }
+    else if (t.id === 'gohome') { S.newTok = null; S.view = 'home'; S.pairing = null; await loadHome(); }
+    else if (t.id === 'dl') { await startInstall(); }
+    else if (t.id === 'goinstall') { S.view = 'install'; S.pairing = null; flash(''); }
+    else if (t.id === 'copyinv') {
+      const txt = inviteLink(S.report.groupe.invitation);
+      try { await navigator.clipboard.writeText(txt); t.textContent = 'Copié'; } catch (err) { t.textContent = 'Copie impossible'; } return;
+    }
+    else if (t.id === 'newinv') { await rpc('admin_group', {p_token: S.tok, p_group: S.gid, p_action: 'nouveau_code', p_value: null}); await loadGroup(); }
+    else if (t.id === 'close1') { S.confirmClose = true; }
+    else if (t.id === 'close0') { S.confirmClose = false; }
+    else if (t.id === 'close2') {
+      S.confirmClose = false;
+      const r = await rpc('close_period', {p_token: S.tok, p_group: S.gid, p_du: S.du, p_au: S.au});
+      flash(`Période clôturée : ${r.virements} virement(s) à effectuer.`, true); await loadGroup(); defaultPeriod(S.report); await loadGroup();
+    }
+    else if (d.pay || d.rcv) { await rpc('mark_transfer', {p_token: S.tok, p_transfer: +(d.pay || d.rcv), p_action: d.pay ? 'paye' : 'recu'}); await loadGroup(); }
+    else if (d.rmask) { S.confirmRm = d.rmask; }
+    else if (d.rm) { S.confirmRm = null; await rpc('admin_group', {p_token: S.tok, p_group: S.gid, p_action: 'retirer', p_value: {joueur: d.rm}}); await loadGroup(); }
+    else if (t.id === 'leaveask') { S.confirmLeave = true; }
+    else if (t.id === 'leave0') { S.confirmLeave = false; }
+    else if (t.id === 'leave') { S.confirmLeave = false; await rpc('leave_group', {p_token: S.tok, p_group: S.gid}); flash('Départ enregistré : effectif à la prochaine clôture.', true); await loadGroup(); }
+    else return;
+    render();
+  });
+});
+
+$('cgufoot').innerHTML = $('cgu').innerHTML;
+render();
+if (S.url && S.key && S.tok) act(async () => {
+  if (INVITE) {
+    try { const g = await rpc('join_group', {p_token: S.tok, p_invite: INVITE}); flash(`Tu as rejoint « ${g.nom} ». Tes KO y compteront à partir de demain.`, true); }
+    catch (e) { flash(e.message); }
+    history.replaceState(null, '', location.pathname);
+  }
+  await loadHome(); render();
+});
+}
+</script>
+</body>
+</html>

@@ -1,0 +1,122 @@
+# Publie une nouvelle version : programme + installateur + application web, en ligne.
+# Déclenchement : publier une « Release » avec un tag vX.Y.Z (ex. v0.7.0), ou bouton "Run workflow" dans l'onglet Actions.
+name: Publier une version
+
+on:
+  release:
+    types: [published]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+  pages: write
+  id-token: write
+
+concurrency:
+  group: publication
+  cancel-in-progress: false
+
+jobs:
+  build:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+
+      - name: Numéro de version
+        id: v
+        shell: bash
+        run: |
+          if [[ "$GITHUB_REF" == refs/tags/v* ]]; then V="${GITHUB_REF#refs/tags/v}"; else V="$(date +0.0.%Y%m%d%H%M)"; fi
+          echo "version=$V" >> "$GITHUB_OUTPUT"
+
+      - name: Vérifier les réglages du dépôt
+        shell: bash
+        env:
+          SERVER_URL: ${{ vars.SERVER_URL }}
+          PUBLIC_KEY: ${{ vars.PUBLIC_KEY }}
+          WEB_URL: ${{ vars.WEB_URL }}
+        run: |
+          for v in SERVER_URL PUBLIC_KEY WEB_URL; do
+            if [ -z "${!v}" ]; then echo "::error::Variable $v manquante (Settings > Secrets and variables > Actions > Variables)"; exit 1; fi
+          done
+
+      - name: Configuration intégrée au programme
+        shell: bash
+        env:
+          SERVER_URL: ${{ vars.SERVER_URL }}
+          PUBLIC_KEY: ${{ vars.PUBLIC_KEY }}
+          WEB_URL: ${{ vars.WEB_URL }}
+          VERSION: ${{ steps.v.outputs.version }}
+        run: |
+          python - <<'EOF'
+          import json, os, re
+          e = os.environ
+          json.dump({"server_url": e["SERVER_URL"].rstrip("/"), "public_key": e["PUBLIC_KEY"],
+                     "web_url": e["WEB_URL"].rstrip("/"), "version": e["VERSION"]},
+                    open("agent/build_info.json", "w"))
+          p = "agent/spaceko_live.py"; s = open(p, encoding="utf-8").read()
+          s = re.sub(r"^VERSION = '.*'$", f"VERSION = '{e['VERSION']}'", s, count=1, flags=re.M)
+          open(p, "w", encoding="utf-8").write(s)
+          p = "web/index.html"; s = open(p, encoding="utf-8").read()
+          s = s.replace("__SERVER_URL__", e["SERVER_URL"].rstrip("/")).replace("__PUBLIC_KEY__", e["PUBLIC_KEY"])
+          open(p, "w", encoding="utf-8").write(s)
+          EOF
+
+      - name: Dépendances
+        run: pip install -r agent/requirements.txt
+
+      - name: Compiler le programme
+        working-directory: agent
+        run: pyinstaller --onefile --noconsole --name SpaceKO_Live --icon icon.ico --add-data "build_info.json;." --hidden-import pystray._win32 spaceko_live.py
+
+      - name: Installer Inno Setup
+        run: choco install innosetup -y --no-progress
+
+      - name: Fabriquer l'installateur
+        working-directory: agent
+        run: '& "C:\Program Files (x86)\Inno Setup 6\ISCC.exe" "/DAppVersion=${{ steps.v.outputs.version }}" installer.iss'
+
+      # Signature (plus tard) : ajouter ici l'étape de signature de agent\dist\SpaceKO_Live.exe
+      # et de agent\Output\SpaceKO_Setup.exe. Voir README, section « Signature ».
+
+      - name: Préparer le site
+        shell: bash
+        run: |
+          mkdir -p site
+          cp web/* site/
+          cp agent/Output/SpaceKO_Setup.exe site/
+          python -c "import json; json.dump({'version': '${{ steps.v.outputs.version }}', 'installer': 'SpaceKO_Setup.exe'}, open('site/version.json', 'w'))"
+          touch site/.nojekyll
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: site
+          path: site
+
+      - name: Publier l'installateur dans les « Releases »
+        if: startsWith(github.ref, 'refs/tags/v')
+        uses: softprops/action-gh-release@v2
+        with:
+          files: agent/Output/SpaceKO_Setup.exe
+
+  deploy:
+    needs: build
+    runs-on: ubuntu-latest
+    environment:
+      name: github-pages
+      url: ${{ steps.deploy.outputs.page_url }}
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: site
+          path: site
+      - uses: actions/configure-pages@v5
+      - uses: actions/upload-pages-artifact@v3
+        with:
+          path: site
+      - id: deploy
+        uses: actions/deploy-pages@v4
