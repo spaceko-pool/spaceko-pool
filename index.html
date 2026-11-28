@@ -96,6 +96,7 @@ a{color:inherit}
 <p><b>Données collectées :</b></p>
 <ul>
 <li>le prénom ou surnom ;</li>
+<li>l'adresse e-mail ;</li>
 <li>les pseudos de jeu déclarés ;</li>
 <li>les résultats de KO : tournoi, identifiant de la main, prime, multiplicateur, montants ;</li>
 <li>pour vérifier les pseudos, l'identifiant des mains où d'autres membres de vos groupes sont assis à votre table, avec leurs pseudos ;</li>
@@ -103,16 +104,16 @@ a{color:inherit}
 <li>les virements déclarés comme payés ou reçus.</li>
 </ul>
 <p>Les mains complètes ne sont pas transmises. Les pseudos des joueurs éliminés sont remplacés par une empreinte chiffrée.</p>
-<p><b>Qui voit ces données :</b> les autres membres des groupes dont l'utilisateur fait partie.</p>
-<p><b>Finalité :</b> le calcul et le suivi des accords de groupe.</p>
+<p><b>Qui voit ces données :</b> les autres membres des groupes dont l'utilisateur fait partie. L'adresse e-mail n'est jamais visible des autres membres : seul l'éditeur y a accès.</p>
+<p><b>Finalité :</b> le calcul et le suivi des accords de groupe. L'adresse e-mail sert à récupérer l'accès au compte (lien de connexion), aux messages liés au service et, uniquement si l'utilisateur l'a accepté, à l'envoi des nouveautés et offres. Ce consentement se retire à tout moment depuis l'espace personnel ou par le lien de désinscription présent dans chaque e-mail.</p>
 <p><b>Durée de conservation :</b> tant que le compte est actif.</p>
-<p><b>Hébergement :</b> Supabase.</p>
+<p><b>Hébergement :</b> Supabase. <b>Envoi des e-mails :</b> Brevo.</p>
 <p><b>Vos droits :</b> chaque utilisateur peut demander l'accès à ses données, leur correction ou leur suppression en écrivant à [adresse de contact].</p>
 <h3>7. Majorité et jeu responsable</h3>
 <p>Le service est réservé aux personnes majeures (18 ans ou plus) autorisées à jouer aux jeux d'argent. Les jeux d'argent comportent des risques : dépendance, isolement, endettement.</p>
 <p>Si besoin, appelez <b>Joueurs Info Service au 09 74 75 13 13</b> (appel non surtaxé).</p>
 <h3>8. Compte</h3>
-<p>Le jeton personnel donne accès au compte : il doit rester confidentiel. L'éditeur peut suspendre un compte en cas d'usage abusif ou frauduleux.</p>
+<p>Le jeton personnel et les liens de connexion reçus par e-mail donnent accès au compte : ils doivent rester confidentiels. L'éditeur peut suspendre un compte en cas d'usage abusif ou frauduleux.</p>
 <h3>9. Modifications</h3>
 <p>Ces conditions peuvent évoluer. En cas de modification importante, une nouvelle acceptation sera demandée.</p>
 <h3>10. Droit applicable</h3>
@@ -121,7 +122,7 @@ a{color:inherit}
 <script>
 {
 // ===== À remplir une fois par la personne qui héberge le service =====
-const CGU_VERSION = '2026-11-28';   // doit correspondre à la version enregistrée sur le serveur
+const CGU_VERSION = '2026-11-28.2';   // doit correspondre à la version enregistrée sur le serveur
 const SERVER_URL = '__SERVER_URL__';   // rempli automatiquement à la publication
 const PUBLIC_KEY = '__PUBLIC_KEY__';   // rempli automatiquement à la publication
 // =====================================================================
@@ -132,6 +133,7 @@ const sgn = v => `<span class="${v >= 0 ? 'pos' : 'neg'}">${v > 0 ? '+' : ''}${e
 const store = {get(k){try{return localStorage.getItem('skp3_'+k)||''}catch(e){return ''}}, set(k,v){try{v?localStorage.setItem('skp3_'+k,v):localStorage.removeItem('skp3_'+k)}catch(e){}}};
 const cfgv = v => v.startsWith('__') ? '' : v;
 const S = {url: cfgv(SERVER_URL) || store.get('url'), key: cfgv(PUBLIC_KEY) || store.get('key'), tok: store.get('tok'), view: 'home', gid: null, report: null, msg: ''};
+const LOGIN_CODE = (location.hash.match(/^#connexion-([0-9a-f]{32})$/) || [])[1] || '';
 const INVITE = (location.hash.match(/^#rejoindre-([A-Za-z0-9]{6,10})$/) || [])[1]?.toUpperCase() || '';
 const inviteLink = code => location.origin + location.pathname + '#rejoindre-' + code;
 const today = () => new Date().toLocaleDateString('sv-SE', {timeZone:'Europe/Paris'});
@@ -171,13 +173,20 @@ function vLogin() {
   ${t === 'new' ? `<div class="card"><h2>Créer mon compte</h2>
     <form id="fr"><div class="row"><label>Ton prénom ou surnom<input id="rn" required autocomplete="given-name"></label>
     ${INVITE ? `<input type="hidden" id="ri" value="${esc(INVITE)}">` : `<label>Code d'invitation (facultatif)<input id="ri" placeholder="ex. 3F9A21C7" style="text-transform:uppercase"></label>`}</div>
+    <label>Ton e-mail<input id="re" type="email" required autocomplete="email" placeholder="pour récupérer ton compte si tu changes d'appareil"></label>
+    <label style="display:flex;flex-direction:row;gap:10px;align-items:flex-start;color:var(--ink);font-size:15px;margin:10px 0 0"><input type="checkbox" id="rnl" style="min-height:22px;width:22px;margin-top:2px">
+    <span>Je veux recevoir les nouveautés et offres de Space KO Pool (2 e-mails par mois au maximum, désinscription en un clic).</span></label>
     <p class="muted">Pas besoin de saisir tes pseudos : l'agent les détecte tout seul sur ton PC et les vérifie dans tes historiques.</p>
     <details><summary class="muted">Lire les conditions d'utilisation</summary><div class="card cgu">${$('cgu').innerHTML}</div></details>
     <label style="display:flex;flex-direction:row;gap:10px;align-items:flex-start;color:var(--ink);font-size:15px;margin:12px 0"><input type="checkbox" id="rcgu" required style="min-height:22px;width:22px;margin-top:2px">
     <span>J'ai 18 ans ou plus et j'accepte les conditions d'utilisation. Je comprends que l'outil calcule et suit des accords entre joueurs, sans garantir aucun paiement.</span></label>
     <button>Créer le compte</button></form></div>`
-  : `<div class="card"><h2>Se connecter</h2><form id="fl" class="row"><label>Jeton du compte<input id="lt" required></label><button>Entrer</button></form>
-    <p class="muted">Le jeton se trouve dans ton espace, rubrique « Me connecter sur un autre appareil », sur l'appareil où tu as créé ton compte.</p></div>`}`;
+  : `<div class="card"><h2>Se connecter</h2>
+    ${S.mailSent ? `<div class="note">Si un compte utilise <b>${esc(S.mailSent)}</b>, un e-mail vient de partir. Ouvre-le sur cet appareil et clique sur « Me connecter ». Le lien est valable 30 minutes. Pense à regarder dans les indésirables.</div>` : ''}
+    <form id="fml" class="row"><label>Ton e-mail<input id="mle" type="email" required autocomplete="email"></label><button>Recevoir un lien de connexion</button></form>
+    <details style="margin-top:14px"><summary class="muted">J'ai mon jeton</summary>
+    <form id="fl" class="row" style="margin-top:8px"><label>Jeton du compte<input id="lt" required></label><button class="ghost">Entrer</button></form>
+    <p class="muted">Le jeton se trouve dans ton espace, rubrique « Me connecter sur un autre appareil ».</p></details></div>`}`;
 }
 
 function vInstall(first) {
@@ -206,7 +215,11 @@ function vHome() {
   if (!me) return '<p class="muted">Chargement…</p>';
   const h = me.agent_vu ? (Date.now() - new Date(me.agent_vu)) / 36e5 : null;
   return `<div class="grid">
-    <div class="card"><h3>Mon compte</h3><p><b>${esc(me.joueur)}</b></p>
+    <div class="card"><h3>Mon compte</h3><p><b>${esc(me.joueur)}</b>${me.email ? ` <span class="muted">· ${esc(me.email)}</span>` : ''}</p>
+      ${me.email && !S.editMail ? `<p class="muted">Nouveautés par e-mail : ${me.newsletter ? 'oui' : 'non'} · <a href="#" id="editmail">modifier</a></p>`
+      : `${me.email ? '' : '<div class="warn"><b>Ajoute ton e-mail.</b> C\'est le seul moyen de récupérer ton compte si tu changes de navigateur ou d\'ordinateur.</div>'}
+      <form id="fem"><div class="row"><label>E-mail<input id="eme" type="email" required value="${esc(me.email || '')}"></label><button class="small">Enregistrer</button></div>
+      <label style="display:flex;flex-direction:row;gap:10px;align-items:center;color:var(--ink);font-size:14px;margin-top:6px"><input type="checkbox" id="emnl" ${me.newsletter ? 'checked' : ''} style="min-height:20px;width:20px"> Recevoir les nouveautés et offres (2 par mois au maximum)</label></form>`}
       <p>${me.pseudos.length ? me.pseudos.map(p => `<span class="pill">${esc(p.pseudo)} ${PSEUDO_BADGE(p)}</span>`).join('') : '<span class="muted">Tes pseudos apparaîtront ici dès que l\'agent sera installé.</span>'}</p>
       <details><summary class="muted">Comment mes pseudos sont-ils vérifiés ?</summary><p class="muted">
       <b>Vérifié</b> : ton agent a trouvé des historiques où ce pseudo reçoit ses propres cartes. Tes KO ne comptent qu'à partir de là.<br>
@@ -356,9 +369,11 @@ document.addEventListener('submit', e => {
     if (id === 'fr') {
       const ps = [];
       if (!$('rcgu').checked) throw new Error('Il faut accepter les conditions d\'utilisation.');
-      const res = await rpc('register', {p_name: $('rn').value, p_pseudos: ps, p_invite: $('ri').value.trim() || null, p_cgu: CGU_VERSION});
+      const res = await rpc('register', {p_name: $('rn').value, p_pseudos: ps, p_invite: $('ri').value.trim() || null, p_cgu: CGU_VERSION, p_email: $('re').value.trim(), p_newsletter: $('rnl').checked});
       S.newTok = res.jeton; S.newGroup = res.groupe; S.tok = res.jeton; store.set('tok', S.tok);
     }
+    if (id === 'fml') { const em = $('mle').value.trim(); await rpc('request_login', {p_email: em}); S.mailSent = em; }
+    if (id === 'fem') { await rpc('set_email', {p_token: S.tok, p_email: $('eme').value.trim(), p_newsletter: $('emnl').checked}); S.editMail = false; flash('E-mail enregistré.', true); await loadHome(); }
     if (id === 'fj') { const g = await rpc('join_group', {p_token: S.tok, p_invite: $('jc').value}); flash(`Tu as rejoint « ${g.nom} ». Tes KO y compteront à partir de demain.`, true); await loadHome(); }
     if (id === 'fc') { const g = await rpc('create_group', {p_token: S.tok, p_name: $('cn').value, p_preset: $('cpre').value, p_abi: +$('cabi').value, p_sans_plafond: $('cnocap').checked}); await openGroup(g.id); flash(`Groupe créé. Envoie le code ${g.invitation} à tes amis. Les KO de chacun comptent à partir du lendemain de son arrivée.`, true); }
     if (id === 'fap') { await rpc('add_pseudo', {p_token: S.tok, p_pseudo: $('apn').value}); flash('Pseudo ajouté.', true); await loadHome(); }
@@ -388,6 +403,7 @@ document.addEventListener('click', e => {
     else if (t.id === 'logout') { S.tok = ''; store.set('tok', ''); S.view = 'home'; S.me = null; flash(''); }
     else if (t.id === 'gohome') { S.newTok = null; S.view = 'home'; S.pairing = null; await loadHome(); }
     else if (t.id === 'dl') { await startInstall(); }
+    else if (t.id === 'editmail') { e.preventDefault(); S.editMail = true; }
     else if (t.id === 'goinstall') { S.view = 'install'; S.pairing = null; flash(''); }
     else if (t.id === 'copyinv') {
       const txt = inviteLink(S.report.groupe.invitation);
@@ -414,6 +430,16 @@ document.addEventListener('click', e => {
 
 $('cgufoot').innerHTML = $('cgu').innerHTML;
 render();
+if (S.url && S.key && LOGIN_CODE) act(async () => {
+  history.replaceState(null, '', location.pathname);
+  try {
+    const r = await rpc('redeem_login', {p_code: LOGIN_CODE, p_host: 'navigateur (lien e-mail)'});
+    S.tok = r.jeton; store.set('tok', S.tok); S.view = 'home'; flash(`Connecté. Bon grind, ${r.joueur} !`, true);
+  } catch (e) { flash(e.message); S.tab = 'old'; }
+  if (S.tok) await loadHome();
+  render();
+});
+else
 if (S.url && S.key && S.tok) act(async () => {
   if (INVITE) {
     try { const g = await rpc('join_group', {p_token: S.tok, p_invite: INVITE}); flash(`Tu as rejoint « ${g.nom} ». Tes KO y compteront à partir de demain.`, true); }

@@ -1,5 +1,6 @@
 -- =====================================================================
--- Space KO Pool v0.7 - installation simplifiée (appairage de l'agent, pseudos détectés automatiquement)
+-- Space KO Pool v0.8 - e-mails (récupération de compte par lien, bienvenue, consentement newsletter)
+--                      + v0.7 : installation simplifiée (appairage de l'agent, pseudos détectés automatiquement)
 -- Supabase > SQL Editor > New query : coller ce fichier et cliquer Run (une seule fois).
 --
 -- Principe : chaque joueur installe l'agent une fois ; ses KO sont stockés une seule fois.
@@ -10,6 +11,8 @@
 
 create schema if not exists extensions;
 create extension if not exists pgcrypto with schema extensions;
+-- pg_net : envoi des e-mails depuis la base (fourni par Supabase ; ignoré ailleurs)
+do $$ begin create extension if not exists pg_net; exception when others then raise notice 'pg_net indisponible : e-mails désactivés'; end $$;
 
 -- ---------------------------------------------------------------- tables
 create table if not exists settings (key text primary key, value text not null);
@@ -25,7 +28,13 @@ create table if not exists players (
 );
 alter table players add column if not exists cgu_version text;
 alter table players add column if not exists cgu_accepted_at timestamptz;
-insert into settings values ('cgu_version', '2026-11-28') on conflict (key) do update set value = excluded.value;
+insert into settings values ('cgu_version', '2026-11-28.2') on conflict (key) do update set value = excluded.value;
+-- e-mail : obligatoire à l'inscription (v0.8), jamais visible des autres membres
+alter table players add column if not exists email text;
+alter table players add column if not exists email_verified_at timestamptz;      -- a cliqué un lien reçu
+alter table players add column if not exists newsletter boolean not null default false;
+alter table players add column if not exists newsletter_at timestamptz;          -- date du consentement (preuve RGPD)
+create unique index if not exists players_email_key on players (lower(email)) where email is not null;
 
 -- Revendications de pseudos : plusieurs comptes peuvent revendiquer le même pseudo.
 -- Propriétaire (fonction _owner) : le compte vérifié par un témoin ; à défaut, le seul compte vérifié.
@@ -56,6 +65,24 @@ create table if not exists pairing_codes (
 );
 
 -- Observations de mains où des pseudos de membres sont assis (preuves pour la vérification par témoin)
+-- Envoi d'e-mails (v0.8) : clé du prestataire, jamais lisible via l'API
+create table if not exists secrets (key text primary key, value text not null);
+-- Liens de connexion envoyés par e-mail (30 min, usage unique)
+create table if not exists login_codes (
+  code_hash text primary key,
+  player_id uuid not null references players(id) on delete cascade,
+  created_at timestamptz not null default now(),
+  expires_at timestamptz not null default now() + interval '30 minutes',
+  used_at timestamptz
+);
+-- Journal des e-mails (limite d'envoi, suivi)
+create table if not exists mail_log (
+  id bigserial primary key,
+  player_id uuid references players(id) on delete cascade,
+  kind text not null, to_email text not null, statut text not null,
+  request_id bigint, created_at timestamptz not null default now()
+);
+
 create table if not exists hand_obs (
   reporter_id uuid not null references players(id) on delete cascade,
   hand_id text not null,
@@ -160,6 +187,9 @@ alter table kos enable row level security;
 alter table periods enable row level security;
 alter table transfers enable row level security;
 alter table group_carry enable row level security;
+alter table secrets enable row level security;
+alter table login_codes enable row level security;
+alter table mail_log enable row level security;
 alter table periods add column if not exists reports jsonb;
 
 -- ---------------------------------------------------------------- outils internes
@@ -317,14 +347,20 @@ end $$;
 -- ---------------------------------------------------------------- compte et groupes
 -- Créer son compte (avec ou sans code d'invitation). Renvoie le jeton personnel : à garder.
 drop function if exists register(text, text[], text);
-create or replace function register(p_name text, p_pseudos text[], p_invite text default null, p_cgu text default null) returns jsonb
+drop function if exists register(text, text[], text, text);
+create or replace function register(p_name text, p_pseudos text[], p_invite text default null, p_cgu text default null,
+  p_email text default null, p_newsletter boolean default false) returns jsonb
 language plpgsql security definer set search_path = public, extensions as $$
-declare tok text := encode(gen_random_bytes(24), 'hex'); pid uuid; gid uuid; ps text;
+declare tok text := encode(gen_random_bytes(24), 'hex'); pid uuid; gid uuid; ps text; em text := _clean_email(p_email);
 begin
   if p_cgu is distinct from (select value from settings where key = 'cgu_version') then
     raise exception 'il faut accepter les conditions d''utilisation (version %)', (select value from settings where key = 'cgu_version');
   end if;
   if length(trim(coalesce(p_name, ''))) < 2 then raise exception 'nom trop court'; end if;
+  if em is null then raise exception 'adresse e-mail invalide'; end if;
+  if exists(select 1 from players where lower(email) = em) then
+    raise exception 'cet e-mail a déjà un compte : utilise « J''ai déjà un compte » pour recevoir un lien de connexion';
+  end if;
   if p_invite is not null and p_invite <> '' then
     select id into gid from groups where invite_code = upper(trim(p_invite));
     if gid is null then raise exception 'code d''invitation inconnu'; end if;
@@ -334,11 +370,144 @@ begin
       raise exception 'le pseudo % appartient déjà à un joueur confirmé par témoin', trim(ps);
     end if;
   end loop;
-  insert into players(name, token_hash, cgu_version, cgu_accepted_at) values (trim(p_name), _hash(tok), p_cgu, now())
+  insert into players(name, token_hash, cgu_version, cgu_accepted_at, email, newsletter, newsletter_at)
+    values (trim(p_name), _hash(tok), p_cgu, now(), em, coalesce(p_newsletter, false), case when p_newsletter then now() end)
     returning id into pid;
   insert into pseudos(pseudo, player_id) select distinct trim(x), pid from unnest(coalesce(p_pseudos, '{}')) x where trim(x) <> '';
   if gid is not null then insert into group_members(group_id, player_id, joined_at) values (gid, pid, _next_day()); end if;
+  perform _mail_welcome(pid);
   return jsonb_build_object('jeton', tok, 'groupe', (select name from groups where id = gid));
+end $$;
+
+-- ---------------------------------------------------------------- e-mails (v0.8)
+-- Configuration (une fois, dans le SQL Editor) :
+--   insert into secrets values ('brevo_key', 'xkeysib-...') on conflict (key) do update set value = excluded.value;
+--   insert into settings values ('mail_from', 'contact@...'), ('mail_from_name', 'Space KO Pool'),
+--     ('web_url', 'https://....github.io/spaceko-pool') on conflict (key) do update set value = excluded.value;
+-- Sans clé, tout fonctionne sauf l'envoi (journalisé « non configuré »).
+
+create or replace function _clean_email(p text) returns text
+language sql immutable as $$
+  select case when lower(trim(coalesce(p, ''))) ~ '^[a-z0-9._%+''-]+@[a-z0-9.-]+\.[a-z]{2,}$' and length(trim(p)) <= 254
+         then lower(trim(p)) end
+$$;
+
+create or replace function _esc(p text) returns text
+language sql immutable as $$
+  select replace(replace(replace(replace(coalesce(p, ''), '&', '&amp;'), '<', '&lt;'), '>', '&gt;'), '"', '&quot;')
+$$;
+
+create or replace function _setting(k text) returns text
+language sql stable security definer set search_path = public as $$ select value from settings where key = k $$;
+
+create or replace function _mail_html(p_title text, p_body text) returns text
+language sql stable security definer set search_path = public as $$
+  select '<!doctype html><html><body style="margin:0;padding:0;background:#f3f4f6">'
+    || '<div style="max-width:560px;margin:0 auto;padding:24px;font-family:Arial,Helvetica,sans-serif;color:#111827;font-size:15px;line-height:1.55">'
+    || '<div style="font-size:13px;color:#6b7280;margin-bottom:12px">' || coalesce(_setting('mail_from_name'), 'Space KO Pool') || '</div>'
+    || '<div style="background:#ffffff;border-radius:10px;padding:24px">'
+    || '<h1 style="font-size:20px;margin:0 0 16px">' || p_title || '</h1>' || p_body || '</div>'
+    || '<p style="font-size:12px;color:#6b7280;margin-top:16px">Tu reçois cet e-mail parce qu''un compte Space KO Pool utilise cette adresse. '
+    || 'Le jeu comporte des risques : dépendance, isolement, endettement. Joueurs Info Service : 09 74 75 13 13 (appel non surtaxé).</p>'
+    || '</div></body></html>'
+$$;
+
+-- Envoi via l'API Brevo (asynchrone : parti après la fin de la transaction)
+create or replace function _send_mail(p_player uuid, p_to text, p_kind text, p_subject text, p_html text) returns boolean
+language plpgsql security definer set search_path = public as $$
+declare k text := (select value from secrets where key = 'brevo_key'); rid bigint;
+begin
+  if k is null or _setting('mail_from') is null or to_regproc('net.http_post') is null then
+    insert into mail_log(player_id, kind, to_email, statut) values (p_player, p_kind, p_to, 'non configuré');
+    return false;
+  end if;
+  execute 'select net.http_post(url := $1, body := $2, headers := $3, timeout_milliseconds := 10000)' into rid
+    using 'https://api.brevo.com/v3/smtp/email',
+          jsonb_build_object('sender', jsonb_build_object('name', coalesce(_setting('mail_from_name'), 'Space KO Pool'), 'email', _setting('mail_from')),
+                             'to', jsonb_build_array(jsonb_build_object('email', p_to)),
+                             'subject', p_subject, 'htmlContent', p_html, 'tags', jsonb_build_array(p_kind)),
+          jsonb_build_object('api-key', k, 'Content-Type', 'application/json', 'Accept', 'application/json');
+  insert into mail_log(player_id, kind, to_email, statut, request_id) values (p_player, p_kind, p_to, 'envoyé', rid);
+  return true;
+end $$;
+
+create or replace function _btn(p_url text, p_label text) returns text
+language sql immutable as $$
+  select '<p style="margin:22px 0"><a href="' || p_url || '" style="background:#16a34a;color:#ffffff;text-decoration:none;'
+    || 'padding:12px 20px;border-radius:8px;font-weight:bold;display:inline-block">' || p_label || '</a></p>'
+$$;
+
+create or replace function _mail_welcome(p_player uuid) returns boolean
+language plpgsql security definer set search_path = public as $$
+declare pl players; w text := coalesce(_setting('web_url'), '');
+begin
+  select * into pl from players where id = p_player;
+  if pl.email is null then return false; end if;
+  return _send_mail(pl.id, pl.email, 'bienvenue', 'Bienvenue sur Space KO Pool',
+    _mail_html('Bienvenue ' || _esc(pl.name) || ' !',
+      '<p>Ton compte est créé. Il reste une seule étape si ce n''est pas déjà fait : <b>installer l''agent</b> sur le PC où tu joues. '
+      || 'Il détecte tes pseudos tout seul et envoie tes KO pendant que tu grindes.</p>'
+      || _btn(w, 'Ouvrir mon espace')
+      || '<p><b>Si tu changes de navigateur ou d''ordinateur</b>, clique sur « J''ai déjà un compte » puis « Recevoir un lien de connexion » : '
+      || 'un lien arrive sur cette adresse en quelques secondes. Aucun mot de passe à retenir.</p>'
+      || '<p style="color:#6b7280">Le logiciel calcule et suit les accords de ton groupe ; il ne touche jamais l''argent. '
+      || 'Les paiements se font entre membres.</p>'));
+end $$;
+
+-- Demande de lien de connexion : réponse identique que le compte existe ou non (pas d'information sur les inscrits)
+create or replace function request_login(p_email text) returns jsonb
+language plpgsql security definer set search_path = public, extensions as $$
+declare em text := _clean_email(p_email); pl players; c text; w text := _setting('web_url');
+begin
+  if em is null then raise exception 'adresse e-mail invalide'; end if;
+  if (select value from secrets where key = 'brevo_key') is null or w is null then
+    raise exception 'l''envoi d''e-mails n''est pas encore activé : utilise ton jeton, ou demande à l''éditeur du service';
+  end if;
+  select * into pl from players where lower(email) = em;
+  if pl.id is not null
+     and (select count(*) from mail_log where player_id = pl.id and kind = 'connexion' and created_at > now() - interval '1 hour') < 3 then
+    c := encode(gen_random_bytes(16), 'hex');
+    insert into login_codes(code_hash, player_id) values (_hash(c), pl.id);
+    perform _send_mail(pl.id, pl.email, 'connexion', 'Ton lien de connexion Space KO Pool',
+      _mail_html('Ton lien de connexion',
+        '<p>Clique sur le bouton pour te connecter à ton espace sur cet appareil.</p>'
+        || _btn(rtrim(w, '/') || '/#connexion-' || c, 'Me connecter')
+        || '<p style="color:#6b7280">Le lien est valable 30 minutes et ne fonctionne qu''une fois. '
+        || 'Si tu n''as rien demandé, ignore cet e-mail : personne ne peut accéder à ton compte sans ce lien.</p>'));
+  end if;
+  return jsonb_build_object('ok', true);
+end $$;
+
+-- Lien cliqué : nouveau jeton pour ce navigateur (les autres appareils restent connectés)
+create or replace function redeem_login(p_code text, p_host text default null) returns jsonb
+language plpgsql security definer set search_path = public, extensions as $$
+declare lc login_codes; tok text := encode(gen_random_bytes(24), 'hex');
+begin
+  select * into lc from login_codes where code_hash = _hash(coalesce(p_code, '')) for update;
+  if lc.code_hash is null or lc.used_at is not null or lc.expires_at < now() then
+    raise exception 'lien expiré ou déjà utilisé : demande un nouveau lien';
+  end if;
+  update login_codes set used_at = now() where code_hash = lc.code_hash;
+  insert into agent_tokens(token_hash, player_id, host) values (_hash(tok), lc.player_id, coalesce(left(p_host, 60), 'navigateur (lien e-mail)'));
+  update players set email_verified_at = coalesce(email_verified_at, now()) where id = lc.player_id;
+  return jsonb_build_object('jeton', tok, 'joueur', (select name from players where id = lc.player_id));
+end $$;
+
+-- Ajout ou modification de l'e-mail et du consentement newsletter (comptes créés avant la v0.8)
+create or replace function set_email(p_token text, p_email text, p_newsletter boolean default false) returns jsonb
+language plpgsql security definer set search_path = public as $$
+declare pid uuid := _player(p_token); em text := _clean_email(p_email); old text;
+begin
+  if em is null then raise exception 'adresse e-mail invalide'; end if;
+  if exists(select 1 from players where lower(email) = em and id <> pid) then raise exception 'cet e-mail est déjà utilisé par un autre compte'; end if;
+  select email into old from players where id = pid;
+  update players set email = em,
+    email_verified_at = case when lower(coalesce(old, '')) = em then email_verified_at end,
+    newsletter_at = case when coalesce(p_newsletter, false) and not newsletter then now() when coalesce(p_newsletter, false) then newsletter_at end,
+    newsletter = coalesce(p_newsletter, false)
+  where id = pid;
+  if old is null then perform _mail_welcome(pid); end if;
+  return jsonb_build_object('email', em, 'newsletter', coalesce(p_newsletter, false));
 end $$;
 
 -- Revendication automatique d'un pseudo détecté par l'agent (sauf s'il appartient déjà à un autre, confirmé par témoin)
@@ -463,6 +632,8 @@ create or replace function my_groups(p_token text) returns jsonb
 language sql stable security definer set search_path = public as $$
   select jsonb_build_object(
     'joueur', (select name from players where id = _player(p_token)),
+    'email', (select email from players where id = _player(p_token)),
+    'newsletter', (select newsletter from players where id = _player(p_token)),
     'pseudos', (select coalesce(jsonb_agg(jsonb_build_object('pseudo', c.pseudo, 'verifie', c.verified_at is not null,
                    'temoin', c.witness_at is not null, 'proprietaire', coalesce(_owner(c.pseudo) = c.player_id, false),
                    'conteste', exists(select 1 from pseudos o where o.pseudo = c.pseudo and o.player_id <> c.player_id))
@@ -683,7 +854,8 @@ end $$;
 grant usage on schema public to anon, authenticated;
 revoke all on all tables in schema public from anon, authenticated;
 revoke execute on all functions in schema public from public, anon, authenticated;
-grant execute on function register(text, text[], text, text), cgu_version(), add_pseudo(text, text),
+grant execute on function register(text, text[], text, text, text, boolean), cgu_version(),
+  request_login(text), redeem_login(text, text), set_email(text, text, boolean), add_pseudo(text, text),
   create_pairing(text), pair(text, text),
   create_group(text, text, text, numeric, boolean),
   join_group(text, text), leave_group(text, uuid), admin_group(text, uuid, text, jsonb), my_groups(text),

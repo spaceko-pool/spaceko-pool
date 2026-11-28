@@ -43,6 +43,7 @@ Chaque utilisateur est seul responsable du respect des conditions d'utilisation 
 
 **Données collectées :**
 - le prénom ou surnom ;
+- l'adresse e-mail ;
 - les pseudos de jeu déclarés ;
 - les résultats de KO : tournoi, identifiant de la main, prime, multiplicateur, montants ;
 - pour vérifier les pseudos, l'identifiant des mains où d'autres membres de vos groupes sont assis à votre table, avec leurs pseudos ;
@@ -51,13 +52,13 @@ Chaque utilisateur est seul responsable du respect des conditions d'utilisation 
 
 Les mains complètes ne sont pas transmises. Les pseudos des joueurs éliminés sont remplacés par une empreinte chiffrée.
 
-**Qui voit ces données :** les autres membres des groupes dont l'utilisateur fait partie.
+**Qui voit ces données :** les autres membres des groupes dont l'utilisateur fait partie. L'adresse e-mail n'est jamais visible des autres membres : seul l'éditeur y a accès.
 
-**Finalité :** le calcul et le suivi des accords de groupe.
+**Finalité :** le calcul et le suivi des accords de groupe. L'adresse e-mail sert à récupérer l'accès au compte (lien de connexion), aux messages liés au service et, uniquement si l'utilisateur l'a accepté, à l'envoi des nouveautés et offres. Ce consentement se retire à tout moment depuis l'espace personnel ou par le lien de désinscription présent dans chaque e-mail.
 
 **Durée de conservation :** tant que le compte est actif.
 
-**Hébergement :** Supabase.
+**Hébergement :** Supabase. **Envoi des e-mails :** Brevo.
 
 **Vos droits :** chaque utilisateur peut demander l'accès à ses données, leur correction ou leur suppression en écrivant à [adresse de contact].
 
@@ -69,7 +70,7 @@ Si besoin, appelez **Joueurs Info Service au 09 74 75 13 13** (appel non surtax�
 
 ## 8. Compte
 
-Le jeton personnel donne accès au compte : il doit rester confidentiel. L'éditeur peut suspendre un compte en cas d'usage abusif ou frauduleux.
+Le jeton personnel et les liens de connexion reçus par e-mail donnent accès au compte : ils doivent rester confidentiels. L'éditeur peut suspendre un compte en cas d'usage abusif ou frauduleux.
 
 ## 9. Modifications
 

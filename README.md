@@ -87,6 +87,53 @@ Une coche verte signifie que c'est en ligne.
 
 Si tu modifies `supabase/schema.sql`, relance-le aussi dans Supabase (**SQL Editor**, puis **Run**).
 
+## E-mails (v0.8)
+
+L'e-mail est demandé à l'inscription. Il sert à trois choses : le **lien de connexion** (plus besoin de jeton pour changer d'appareil), le **mail de bienvenue** automatique et, pour ceux qui ont coché la case, les **nouveautés**. Les anciens comptes voient un bandeau « Ajoute ton e-mail » dans leur espace.
+
+Les e-mails partent par **Brevo** (société française, gratuit jusqu'à 300 e-mails par jour).
+
+1. Crée un compte sur **brevo.com**.
+2. Va dans **Expéditeurs, domaines et IP dédiées**, puis **Expéditeurs**, et ajoute l'adresse qui enverra les e-mails. Brevo t'envoie un code pour la vérifier. Plus tard, avec un nom de domaine à toi (environ 10 € par an), tu pourras l'authentifier au même endroit : les e-mails arriveront moins souvent dans les indésirables.
+3. Va dans **SMTP et API**, onglet **Clés API**, puis **Générer une nouvelle clé API**. Copie la clé (`xkeysib-...`) : elle ne s'affiche qu'une fois.
+4. Dans Supabase, **SQL Editor**, puis **New query** : colle ce bloc avec tes valeurs, puis **Run**.
+
+```sql
+insert into secrets values ('brevo_key', 'xkeysib-COLLE-TA-CLE-ICI')
+  on conflict (key) do update set value = excluded.value;
+insert into settings values
+  ('mail_from', 'ton-adresse-verifiee@exemple.fr'),
+  ('mail_from_name', 'Space KO Pool'),
+  ('web_url', 'https://spaceko-pool.github.io/spaceko-pool')
+  on conflict (key) do update set value = excluded.value;
+```
+
+La clé reste dans la base, dans une table fermée : ni le site ni les joueurs ne peuvent la lire. Ne la mets jamais dans GitHub.
+
+**Tester :** sur le site, clique sur « J'ai déjà un compte », puis saisis ton e-mail et clique sur « Recevoir un lien de connexion ». Le journal des envois est visible avec :
+
+```sql
+select created_at, kind, to_email, statut from mail_log order by id desc limit 20;
+```
+
+Le statut « non configuré » signifie que la clé ou l'adresse d'expédition manque. Si l'e-mail n'arrive pas alors que le statut est « envoyé », regarde dans Brevo, **Transactionnel**, puis **Logs**.
+
+Si Supabase refuse d'activer l'extension d'envoi, va dans **Database**, puis **Extensions**, cherche **pg_net**, active-la et relance `schema.sql`.
+
+### Envoyer une newsletter
+
+1. Dans Supabase, lance la requête ci-dessous, puis clique sur **Export**, puis **CSV**. Seuls les joueurs qui ont coché la case y figurent.
+
+```sql
+select email as "EMAIL", name as "PRENOM", to_char(newsletter_at, 'YYYY-MM-DD') as "CONSENTEMENT"
+from players where newsletter and email is not null order by created_at;
+```
+
+2. Dans Brevo, va dans **Contacts**, puis **Importer des contacts**, et importe le CSV dans une liste « Inscrits newsletter ». Un contact déjà désinscrit dans Brevo reste désinscrit, même s'il est réimporté.
+3. Va dans **Campagnes**, puis **Créer une campagne e-mail**, et colle le contenu de `emails/newsletter_type.html` (éditeur, option « Coller votre code »). Objet et pré-en-tête conseillés sont notés en haut du fichier. Le lien de désinscription obligatoire est déjà dans le modèle.
+
+Ne mets jamais dans une newsletter un joueur qui n'a pas coché la case : c'est interdit sans consentement.
+
 ## Signature du programme (avant d'ouvrir à des inconnus)
 
 Sans signature, Windows affiche « Windows a protégé votre ordinateur » au premier lancement. L'utilisateur doit cliquer sur **Informations complémentaires**, puis **Exécuter quand même**, et certains antivirus peuvent bloquer le programme.
