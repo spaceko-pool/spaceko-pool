@@ -43,7 +43,7 @@ MULTS = sorted(PAYTABLE)
 TOL = 0.011
 SCAN_FAST, SCAN_FULL, FLUSH_EVERY, HELLO_EVERY, CONFIG_EVERY = (
     float(os.environ.get('SPACEKO_FAST', 2)), float(os.environ.get('SPACEKO_FULL', 15)), 5, 60, 600)
-FIRST_RUN_LOOKBACK_H = 6        # 1er lancement : on reprend les fichiers modifiés depuis 6 h
+FIRST_RUN_LOOKBACK_H = 24        # fichier découvert : relu en entier s'il a été modifié dans les 24 dernières heures
 PENDING_TIMEOUT_H = 12          # KO sans main suivante ni summary : envoyé tel quel après 12 h
 FORGET_TOURNAMENT_DAYS = 3
 
@@ -76,7 +76,7 @@ HAND_SPLIT = re.compile(r'\n(?=Winamax Poker - Tournament ")')
 def parse_hand(block):
     lines = block.lstrip('\ufeff').strip().splitlines()
     m = RE_HEADER.match(lines[0]) if lines else None
-    if not m or 'SPACE KO' not in m['name'].upper():
+    if not m or 'MYSTER' in m['name'].upper():
         return None
     h = dict(name=m['name'], buyin=m['buyin'].strip(), handid=m['handid'],
              ts=datetime.strptime(m['ts'], '%Y/%m/%d %H:%M:%S').strftime('%Y-%m-%dT%H:%M:%SZ'),
@@ -140,9 +140,46 @@ class Engine:
 
     def __init__(self, state, emit):
         self.t = state.setdefault('tournaments', {})
-        self.emit = emit
+        self._send = emit
         self.salt = ''
         self.members = set()
+        self._cur = None
+
+    # Format du tournoi : 'space' (multiplicateurs aléatoires), 'pko' (KO progressif classique) ou None (pas encore su).
+    # Tant qu'il est inconnu, les événements du tournoi attendent ; ceux d'un KO classique sont abandonnés.
+    def emit(self, ev):
+        t = self.t.get(ev.get('tid')) if ev.get('tid') else None
+        fmt = t.get('fmt') if t else 'space'
+        if fmt == 'space':
+            self._send(ev)
+        elif fmt is None and len(t.setdefault('buf', [])) < 3000:
+            t['buf'].append(ev)
+
+    def _classify(self, tid, t, h):
+        """Observe les hausses de prime de tous les joueurs de la table : en KO classique, l'éliminateur
+        gagne toujours la moitié de la prime (multiplicateur 1) ; en Space KO, le plus souvent 0,4x, 2x, 3x..."""
+        last = t.setdefault('all', {})
+        for winner, prime in t.pop('obs', []):
+            if winner in h['seats'] and winner in last and prime > 0:
+                m = 2 * (h['seats'][winner] - last[winner]) / prime
+                if abs(m - 1) <= 0.03:
+                    t['ones'] = t.get('ones', 0) + 1
+                elif any(abs(m - x) <= 0.03 * x for x in MULTS if x != 1):
+                    t['fmt'] = 'space'
+        if t['fmt'] is None and t.get('ones', 0) >= 12:
+            t['fmt'] = 'pko'
+        last.update(h['seats'])
+        obs = []
+        for victim, prime, winners in knockouts(h):
+            if len(winners) == 1:
+                obs.append((winners[0], prime))
+        if len({w for w, _ in obs}) == len(obs):     # un seul KO par éliminateur dans la main
+            t['obs'] = obs
+        if t['fmt'] == 'space' and t.get('buf'):
+            for ev in t.pop('buf'):
+                self._send(ev)
+        elif t['fmt'] == 'pko':
+            t.pop('buf', None)
 
     def vhash(self, name):
         return hashlib.sha256((self.salt + '|' + name).encode()).hexdigest()[:16]
@@ -150,8 +187,15 @@ class Engine:
     def process(self, h):
         t = self.t.setdefault(h['tid'], dict(hero=h['hero'], name=h['name'], buyin=h['buyin'],
                                              first_ts=h['ts'], hands=0, seen=[], players={},
-                                             cash=0.0, unexplained=0.0, summary=None, touched=now_utc().isoformat()))
+                                             cash=0.0, unexplained=0.0, summary=None, touched=now_utc().isoformat(),
+                                             fmt='space' if 'SPACE KO' in h['name'].upper() else None))
+        t.setdefault('fmt', 'space')     # tournois suivis par une version précédente (toujours des Space KO)
         if h['handid'] in t['seen']:
+            return
+        if t['fmt'] != 'pko':
+            self._classify(h['tid'], t, h)
+        if t['fmt'] == 'pko':
+            t['seen'].append(h['handid'])
             return
         t['seen'].append(h['handid'])
         t['hands'] += 1
@@ -259,8 +303,13 @@ def watch_roots(cfg):
     return [r for r in roots if r.exists()]
 
 
+RE_TOURNEY_FILE = re.compile(r'\d{6,}_+real_', re.I)
+
+
 def is_spaceko(name):
-    return name.lower().endswith('.txt') and 'SPACE KO' in name.upper().replace('_', ' ')
+    """Historique de tournoi en argent réel (ex. ..._OUTERSPACE1211044610_real_holdem_no-limit.txt).
+    Beaucoup de Space KO n'ont pas « Space KO » dans leur nom : le format est reconnu dans les mains."""
+    return name.lower().endswith('.txt') and bool(RE_TOURNEY_FILE.search(name))
 
 
 def scan(roots):
