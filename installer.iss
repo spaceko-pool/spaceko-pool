@@ -41,7 +41,11 @@ Source: "dist\SpaceKO_Live.exe"; DestDir: "{app}"; Flags: ignoreversion
 Root: HKCU; Subkey: "Software\Microsoft\Windows\CurrentVersion\Run"; ValueType: string; ValueName: "SpaceKOPool"; ValueData: """{app}\SpaceKO_Live.exe"""; Flags: uninsdeletevalue
 
 [Run]
-Filename: "{app}\SpaceKO_Live.exe"; Parameters: "{code:PairArgs}"; Flags: nowait
+; Installation par le joueur : lancement direct (avec le code d'appairage).
+Filename: "{app}\SpaceKO_Live.exe"; Parameters: "{code:PairArgs}"; Flags: nowait; Check: not WizardSilent
+; Mise à jour automatique (silencieuse) : lancement par l'Explorateur Windows, pour repartir d'un environnement
+; propre (sinon « Failed to load Python DLL » quand l'ancien agent a lancé cette mise à jour).
+Filename: "{win}\explorer.exe"; Parameters: """{app}\SpaceKO_Live.exe"""; Flags: nowait; Check: WizardSilent
 
 [UninstallRun]
 Filename: "{cmd}"; Parameters: "/C taskkill /IM SpaceKO_Live.exe /F"; Flags: runhidden; RunOnceId: "StopAgent"
