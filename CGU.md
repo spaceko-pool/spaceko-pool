@@ -1,6 +1,6 @@
 # Conditions d'utilisation de Space KO Pool
 
-Version du 28 novembre 2026
+Version du 30 novembre 2026
 
 > Brouillon : à faire relire par un juriste avant toute ouverture au public ou tout abonnement payant. Les mentions entre crochets sont à compléter.
 
@@ -45,14 +45,14 @@ Chaque utilisateur est seul responsable du respect des conditions d'utilisation 
 - le prénom ou surnom ;
 - l'adresse e-mail ;
 - les pseudos de jeu déclarés ;
-- les résultats de KO : tournoi, identifiant de la main, prime, multiplicateur, montants ;
+- les résultats de KO : tournoi, identifiant de la main, prime, multiplicateur, montants ; à la demande de l'utilisateur (bouton « Analyser mon historique »), ceux de tout son historique Space KO présent sur l'ordinateur ;
 - pour vérifier les pseudos, l'identifiant des mains où d'autres membres de vos groupes sont assis à votre table, avec leurs pseudos ;
 - l'état de connexion de l'agent, le nom de l'ordinateur et les noms des comptes Winamax présents sur cet ordinateur (pour détecter vos pseudos) ;
 - les virements déclarés comme payés ou reçus.
 
 Les mains complètes ne sont pas transmises. Les pseudos des joueurs éliminés sont remplacés par une empreinte chiffrée.
 
-**Qui voit ces données :** les autres membres des groupes dont l'utilisateur fait partie. L'adresse e-mail n'est jamais visible des autres membres : seul l'éditeur y a accès.
+**Qui voit ces données :** les autres membres des groupes dont l'utilisateur fait partie, pour la seule période où il en est membre. Le bilan de l'historique n'est visible que par l'utilisateur. L'adresse e-mail n'est jamais visible des autres membres : seul l'éditeur y a accès.
 
 **Finalité :** le calcul et le suivi des accords de groupe. L'adresse e-mail sert à récupérer l'accès au compte (lien de connexion), aux messages liés au service et, uniquement si l'utilisateur l'a accepté, à l'envoi des nouveautés et offres. Ce consentement se retire à tout moment depuis l'espace personnel ou par le lien de désinscription présent dans chaque e-mail.
 
