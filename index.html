@@ -51,6 +51,13 @@ td.n,th.n{text-align:right;white-space:nowrap;font-variant-numeric:tabular-nums}
 .code{font:600 22px/1 ui-monospace,monospace;letter-spacing:.1em}
 .scroll{overflow-x:auto}
 .cgu{max-height:340px;overflow:auto;font-size:14px}.cgu h3{font-size:15px;margin:14px 0 4px}
+.bar{height:10px;background:var(--panel);border-radius:99px;overflow:hidden;margin:8px 0}.bar i{display:block;height:100%;background:var(--ok)}
+.fig{position:relative;min-height:240px}.fig>svg{position:absolute;inset:0;width:100%;height:100%}
+.fig svg text{font:13px Inter,sans-serif;fill:var(--mute);paint-order:stroke;stroke:var(--card);stroke-width:4px}
+.lead{font:600 clamp(20px,2.6vw,26px)/1.25 "Inter Tight",sans-serif;margin:6px 0 4px;text-wrap:balance}
+.dv{display:grid;grid-template-columns:5.5em 1fr 1fr 6.5em;align-items:center;gap:0;font-size:14px;padding:3px 0;border-bottom:1px solid var(--line)}
+.dv .l{height:14px;display:flex;justify-content:flex-end}.dv .r{height:14px;display:flex}.dv .l i{background:var(--red);height:100%}.dv .r i{background:var(--ok);height:100%}
+.dv .v{text-align:right;font-variant-numeric:tabular-nums;white-space:nowrap}.dv .r{border-left:1px solid var(--ink)}
 .warn{border-left:4px solid var(--red);background:var(--card);padding:10px 14px;border-radius:6px;margin:10px 0;font-size:14px}
 a{color:inherit}
 @media(max-width:600px){table{font-size:13px}.stack thead{display:none}.stack tr{display:grid;padding-block:10px}.stack td{display:flow-root;border:0;padding:3px 0;padding-inline-start:8em;text-align:start}.stack td::before{content:attr(data-l);float:inline-start;width:7.5em;margin-inline-start:-8em;white-space:normal;color:var(--mute)}.stack td:empty{display:none}}
@@ -66,7 +73,7 @@ a{color:inherit}
 </div></section>
 <section class="band"><div class="wrap" id="app"></div></section>
 <footer class="band" style="padding-top:0"><div class="wrap"><details><summary class="muted">Conditions d'utilisation · jeu responsable : Joueurs Info Service 09 74 75 13 13</summary><div class="card cgu" id="cgufoot"></div></details></div></footer>
-<template id="cgu"><p>Version du 28 novembre 2026</p>
+<template id="cgu"><p>Version du 30 novembre 2026</p>
 <p><b>Éditeur :</b> [nom ou société de l'éditeur, adresse, adresse e-mail de contact]</p>
 <h3>1. Objet</h3>
 <p>Space KO Pool est un logiciel qui calcule, à partir des historiques de mains enregistrés sur l'ordinateur de l'utilisateur, les résultats de ses éliminations (KO) dans les tournois de poker à primes aléatoires (par exemple les « Space KO »). Il permet aussi à des groupes privés de joueurs de calculer et de suivre les montants qu'ils ont convenu de partager entre eux.</p>
@@ -98,13 +105,13 @@ a{color:inherit}
 <li>le prénom ou surnom ;</li>
 <li>l'adresse e-mail ;</li>
 <li>les pseudos de jeu déclarés ;</li>
-<li>les résultats de KO : tournoi, identifiant de la main, prime, multiplicateur, montants ;</li>
+<li>les résultats de KO : tournoi, identifiant de la main, prime, multiplicateur, montants ; à la demande de l'utilisateur (bouton « Analyser mon historique »), ceux de tout son historique Space KO présent sur l'ordinateur ;</li>
 <li>pour vérifier les pseudos, l'identifiant des mains où d'autres membres de vos groupes sont assis à votre table, avec leurs pseudos ;</li>
 <li>l'état de connexion de l'agent, le nom de l'ordinateur et les noms des comptes Winamax présents sur cet ordinateur (pour détecter vos pseudos) ;</li>
 <li>les virements déclarés comme payés ou reçus.</li>
 </ul>
 <p>Les mains complètes ne sont pas transmises. Les pseudos des joueurs éliminés sont remplacés par une empreinte chiffrée.</p>
-<p><b>Qui voit ces données :</b> les autres membres des groupes dont l'utilisateur fait partie. L'adresse e-mail n'est jamais visible des autres membres : seul l'éditeur y a accès.</p>
+<p><b>Qui voit ces données :</b> les autres membres des groupes dont l'utilisateur fait partie, pour la seule période où il en est membre. Le bilan de l'historique n'est visible que par l'utilisateur. L'adresse e-mail n'est jamais visible des autres membres : seul l'éditeur y a accès.</p>
 <p><b>Finalité :</b> le calcul et le suivi des accords de groupe. L'adresse e-mail sert à récupérer l'accès au compte (lien de connexion), aux messages liés au service et, uniquement si l'utilisateur l'a accepté, à l'envoi des nouveautés et offres. Ce consentement se retire à tout moment depuis l'espace personnel ou par le lien de désinscription présent dans chaque e-mail.</p>
 <p><b>Durée de conservation :</b> tant que le compte est actif.</p>
 <p><b>Hébergement :</b> Supabase. <b>Envoi des e-mails :</b> Brevo.</p>
@@ -122,7 +129,7 @@ a{color:inherit}
 <script>
 {
 // ===== À remplir une fois par la personne qui héberge le service =====
-const CGU_VERSION = '2026-11-28.2';   // doit correspondre à la version enregistrée sur le serveur
+const CGU_VERSION = '2026-11-30';   // doit correspondre à la version enregistrée sur le serveur
 const SERVER_URL = '__SERVER_URL__';   // rempli automatiquement à la publication
 const PUBLIC_KEY = '__PUBLIC_KEY__';   // rempli automatiquement à la publication
 // =====================================================================
@@ -210,6 +217,94 @@ async function startInstall() {
   document.body.appendChild(a); a.click(); a.remove();
 }
 
+// ------------------------------------------------------------ bilan de l'historique
+const MULT_T = [[0.4, .6], [1, .223], [2, .126], [3, .045], [10, .005], [100, .001]];
+const nf = (v, d = 0) => (+v || 0).toLocaleString('fr-FR', {minimumFractionDigits: d, maximumFractionDigits: d});
+const dateFR = v => v ? new Date(v).toLocaleDateString('fr-FR', {timeZone: 'Europe/Paris', day: 'numeric', month: 'short', year: 'numeric'}) : '';
+function BILAN_CARD(b, h) {
+  const a = b.avancement || {}, etat = b.demande ? (a.etat || 'demande') : null;
+  if (!etat) return `<div class="card"><p>Ton agent peut relire <b>tout ton historique Space KO</b> pour mesurer ce que tes multiplicateurs t'ont rapporté par rapport à leur moyenne, et te situer face à la chance. Visible par toi seul. Tes anciens KO ne comptent dans aucune pool.</p>
+    <button id="bfgo"${h === null ? ' disabled' : ''}>Analyser mon historique</button>${h === null ? '<p class="muted">Installe d\'abord l\'agent sur le PC où tu joues.</p>' : ''}</div>`;
+  if (etat === 'demande') return `<div class="card"><p><b>Demande envoyée.</b> Ton agent commence la relecture dans la minute, si ton PC est allumé.</p>
+    <div class="bar"><i style="width:2%"></i></div>${h === null || h > 1 ? '<p class="muted">Ton agent ne s\'est pas connecté récemment : la relecture démarrera dès qu\'il sera actif.</p>' : ''}</div>`;
+  const pc = a.total ? Math.round(a.done / a.total * 100) : 100;
+  if (etat === 'en_cours') return `<div class="card"><p><b>Relecture en cours</b> · ${nf(a.done)} / ${nf(a.total)} fichiers · ${nf(a.ko)} KO trouvés</p>
+    <div class="bar"><i style="width:${Math.max(2, pc)}%"></i></div><p class="muted">Tu peux continuer à jouer : la relecture se fait en arrière-plan.</p></div>`;
+  return `<div class="card"><p><b>Historique analysé</b> · ${nf(a.total)} fichiers · ${nf(a.ko)} KO · ${dateFR(a.maj)}</p>
+    <div class="row"><button id="gobilan">Voir mon bilan</button><button class="ghost small" id="bfgo">Relancer l'analyse</button></div></div>`;
+}
+function simLuck(evs, sims) {
+  const cum = []; let c = 0; for (const [, p] of MULT_T) cum.push(c += p);
+  let seed = 20261129; const rnd = () => { seed = seed * 16807 % 2147483647; return seed / 2147483647; };
+  const out = new Float64Array(sims);
+  for (let s = 0; s < sims; s++) { let x = 0; for (const e of evs) { const u = rnd(); let i = 0; while (i < 5 && u >= cum[i]) i++; x += e * (MULT_T[i][0] - 1); } out[s] = x; }
+  return Array.from(out).sort((a, b) => a - b);
+}
+function vBilan() {
+  const st = S.stats;
+  if (!st) return '<p class="muted">Chargement…</p>';
+  const t = st.total, a = st.avancement || {}, gap = +t.cash - +t.ev, abi = +t.abi || 0;
+  const head = `<p><a href="#" id="back">← Retour</a></p><h2>Mon bilan Space KO</h2>
+    ${a.etat === 'en_cours' || a.etat === 'demande' ? `<div class="note">Relecture en cours : ${nf(a.done)} / ${nf(a.total)} fichiers. Le bilan se complète au fur et à mesure.</div><div class="bar"><i style="width:${a.total ? Math.max(2, Math.round(a.done / a.total * 100)) : 2}%"></i></div>` : ''}`;
+  if (!t.ko) return head + '<p class="muted">Aucun KO Space KO trouvé pour l\'instant dans ton historique.</p>';
+  const mc = S.mc, pct = mc ? Math.round(mc.filter(x => x < gap).length / mc.length * 100) : null;
+  const ib = abi ? ` (${gap >= 0 ? '+' : '−'}${nf(Math.abs(gap / abi), 1)} buy-ins)` : '';
+  const lead = gap >= 0 ? `Tes multiplicateurs t'ont rapporté <span class="pos">${eur(gap)}</span>${ib} de plus que leur moyenne.`
+                        : `Tes multiplicateurs t'ont coûté <span class="neg">${eur(-gap)}</span>${ib} par rapport à leur moyenne.`;
+  const n = t.ko, mm = Object.fromEntries(st.mults.map(m => [+m.mult, m]));
+  const months = st.mois.map(m => ({...m, g: +m.cash - +m.ev})), mx = Math.max(1e-9, ...months.map(m => Math.abs(m.g)));
+  let cumul = 0;
+  return head + `<p class="lead">${lead}</p>
+  <p class="muted">${dateFR(t.du)} → ${dateFR(t.au)} · ${nf(t.tournois)} tournois · ${nf(n)} KO avec multiplicateur${st.sans_mult ? ` · ${nf(st.sans_mult)} KO de fin de tournoi sans multiplicateur, non comptés` : ''} · visible par toi seul</p>
+  <div class="kpis">
+    <div class="kpi"><span class="muted">EV de tes primes</span><b>${eur(t.ev)}</b></div>
+    <div class="kpi"><span class="muted">Encaissé</span><b>${eur(t.cash)}</b></div>
+    <div class="kpi"><span class="muted">Écart à l'EV</span><b>${sgn(gap)}</b></div>
+    <div class="kpi"><span class="muted">Ta chance aux multiplicateurs</span><b>${pct === null ? '…' : pct + ' %'}</b><span class="muted">${pct === null ? 'calcul en cours' : `plus chanceux que ${pct} % des joueurs qui auraient fait les mêmes KO`}</span></div>
+  </div>
+  <section class="s"><h3>Où tu te situes</h3><p class="muted">Tes ${nf(n)} KO rejoués ${mc ? nf(mc.length) : '…'} fois avec la table Winamax : chaque bâton est un joueur imaginaire avec exactement tes KO. Le trait rouge, c'est toi.</p>
+    <div class="card fig" id="dist"><svg id="dists" role="img" aria-label="Distribution de la chance aux multiplicateurs"></svg></div></section>
+  <section class="s"><h3>Tes multiplicateurs, comparés à la moyenne</h3><div class="scroll"><table><thead><tr><th>Multiplicateur</th><th class="n">Tirés</th><th class="n">Attendus</th><th class="n">Écart</th><th class="n">Encaissé</th></tr></thead><tbody>
+    ${MULT_T.map(([m, p]) => { const o = mm[m] ? +mm[m].n : 0, e = n * p, d = o - e;
+      return `<tr><td><b>${nf(m, m < 1 ? 1 : 0)}x</b></td><td class="n">${nf(o)}</td><td class="n">${nf(e, e < 10 ? 1 : 0)}</td><td class="n"><span class="${m >= 2 ? (d >= 0 ? 'pos' : 'neg') : ''}">${d > 0 ? '+' : d < 0 ? '−' : ''}${nf(Math.abs(d), Math.abs(d) < 10 ? 1 : 0)}</span></td><td class="n">${mm[m] ? eur(mm[m].cash) : '–'}</td></tr>`; }).join('')}
+    </tbody></table></div><p class="muted">Les gros multiplicateurs (10x, 100x) décident presque tout : en tirer un de moins que prévu suffit à passer sous l'EV.</p></section>
+  <section class="s"><h3>Mois par mois</h3><div class="card">
+    <div class="dv muted" style="font-size:12px"><span>Mois</span><span style="text-align:right;padding-right:6px">sous l'EV</span><span style="padding-left:6px">au-dessus</span><span class="v">Cumul</span></div>
+    ${months.map(m => { cumul += m.g; const w = Math.round(Math.abs(m.g) / mx * 100);
+      return `<div class="dv"><span>${esc(new Date(m.mois + '-15').toLocaleDateString('fr-FR', {month: 'short', year: '2-digit'}))}</span><span class="l">${m.g < 0 ? `<i style="width:${w}%" title="${esc(eur(m.g))}"></i>` : ''}</span><span class="r">${m.g >= 0 ? `<i style="width:${w}%" title="${esc(eur(m.g))}"></i>` : ''}</span><span class="v">${sgn(cumul)}</span></div>`; }).join('')}
+  </div></section>
+  <section class="s"><h3>Par buy-in</h3><div class="scroll"><table class="stack"><thead><tr><th>Buy-in</th><th class="n">Tournois</th><th class="n">KO</th><th class="n">EV</th><th class="n">Encaissé</th><th class="n">Écart</th></tr></thead><tbody>
+    ${st.buyins.map(b => `<tr><td>${b.buyin == null ? '?' : eur(b.buyin)}</td><td class="n">${nf(b.tournois)}</td><td class="n">${nf(b.n)}</td><td class="n">${eur(b.ev)}</td><td class="n">${eur(b.cash)}</td><td class="n">${sgn(+b.cash - +b.ev)}</td></tr>`).join('')}
+  </tbody></table></div></section>
+  <section class="s"><div class="note">Une pool entre amis lisse exactement cette variance : chacun touche sa part des gros multiplicateurs du groupe au lieu d'attendre les siens.</div></section>`;
+}
+function drawDist() {
+  const s = $('dists'); if (!s || !S.mc || !S.stats) return;
+  const W = s.clientWidth, H = s.clientHeight, mc = S.mc, gap = +S.stats.total.cash - +S.stats.total.ev;
+  let lo = mc[Math.floor(mc.length * .005)], hi = mc[Math.floor(mc.length * .99)]; lo = Math.min(lo, gap); hi = Math.max(hi, gap);
+  const B = W < 520 ? 30 : 50, bw = (hi - lo) / B || 1, hs = new Array(B).fill(0);
+  for (const x of mc) { const i = Math.floor((x - lo) / bw); if (i >= 0 && i < B) hs[i]++; }
+  const ym = Math.max(...hs), m = {l: 10, r: 10, t: 22, b: 28}, X = v => m.l + (v - lo) / (hi - lo || 1) * (W - m.l - m.r), Y = c => H - m.b - c / ym * (H - m.t - m.b);
+  const b10 = Math.pow(10, Math.floor(Math.log10((hi - lo) / 4 || 1))), stp = [1, 2, 2.5, 5, 10].map(k => k * b10).find(k => (hi - lo) / k <= (W < 520 ? 4 : 6)), ticks = [];
+  for (let v = Math.ceil(lo / stp) * stp; v <= hi; v += stp) ticks.push(v);
+  s.innerHTML = hs.map((c, i) => `<rect x="${X(lo + i * bw) + .5}" y="${Y(c)}" width="${Math.max(1, X(lo + (i + 1) * bw) - X(lo + i * bw) - 1)}" height="${H - m.b - Y(c)}" fill="var(--mute)" opacity=".45"/>`).join('')
+    + `<line x1="${X(0)}" x2="${X(0)}" y1="${m.t}" y2="${H - m.b}" stroke="var(--ink)" stroke-dasharray="3 3"/><text x="${X(0) + 4}" y="${m.t + 10}">EV</text>`
+    + `<line x1="${X(gap)}" x2="${X(gap)}" y1="${m.t - 12}" y2="${H - m.b}" stroke="var(--red)" stroke-width="3"/><text x="${Math.min(Math.max(X(gap), 30), W - 30)}" y="${m.t - 10}" text-anchor="middle" style="fill:var(--red);font-weight:600">toi</text>`
+    + ticks.map(v => `<text x="${Math.min(Math.max(X(v), 34), W - 34)}" y="${H - 8}" text-anchor="middle">${v > 0 ? '+' : v < 0 ? '−' : ''}${nf(Math.abs(v))} €</text>`).join('');
+}
+async function loadStats() {
+  S.stats = await rpc('my_stats', {p_token: S.tok});
+  const evs = (S.stats.evs || []).map(Number), key = evs.length + ':' + S.stats.total.ev;
+  if (S.mcKey !== key) { S.mc = null; S.mcKey = key; if (evs.length) setTimeout(() => { S.mc = simLuck(evs, Math.max(300, Math.min(4000, Math.round(2e7 / evs.length)))); if (S.view === 'bilan') { render(); drawDist(); } }, 30); }
+}
+setInterval(() => {
+  const b = S.view === 'bilan' ? S.stats?.avancement : S.me?.bilan?.avancement, dem = S.view === 'bilan' ? S.stats?.demande : S.me?.bilan?.demande;
+  const live = dem && (!b || b.etat === 'demande' || b.etat === 'en_cours');
+  if (!S.tok || !live || (S.view !== 'home' && S.view !== 'bilan') || document.activeElement?.matches('input,select,textarea')) return;
+  (S.view === 'bilan' ? loadStats() : loadHome()).then(() => { render(); if (S.view === 'bilan') drawDist(); }).catch(() => {});
+}, 5000);
+const roDist = new ResizeObserver(() => drawDist()); roDist.observe(document.body);
+
 function vHome() {
   const me = S.me;
   if (!me) return '<p class="muted">Chargement…</p>';
@@ -236,6 +331,7 @@ function vHome() {
       <div class="row" style="margin-top:8px"><label>Réglage<select id="cpre">${PRESET_OPTS('equilibre')}</select></label><button class="ghost">Créer</button></div>${NOCAP_BOX('cnocap', false)}</form>
       <p class="muted">${esc(PRESETS.equilibre.d)} Tu en deviens l'admin et pourras tout modifier ensuite.</p></div>
   </div>
+  <section class="s"><h2>Mon bilan Space KO</h2>${BILAN_CARD(me.bilan || {}, h)}</section>
   <section class="s"><h2>Mes groupes</h2>${me.groupes.length ? `<div class="grid">${me.groupes.map(g => `
     <div class="card click" data-g="${esc(g.id)}"><h3>${esc(g.nom)}</h3><p class="muted">${g.membres} membre${g.membres > 1 ? 's' : ''} · ${g.role === 'admin' ? 'admin' : 'membre'}${g.depart_demande ? ' · départ demandé' : ''}</p></div>`).join('')}</div>`
     : '<p class="muted">Aucun groupe pour l\'instant : crée le tien ou rejoins celui d\'un ami avec son code.</p>'}</section>`;
@@ -350,8 +446,10 @@ function render() {
   else if (S.view === 'install') html = vInstall(false);
   else if (!S.tok) html = vLogin();
   else if (S.view === 'group') html = vGroup();
+  else if (S.view === 'bilan') html = vBilan();
   else html = vHome();
   app.innerHTML = S.msg + html;
+  if (S.view === 'bilan') requestAnimationFrame(drawDist);
 }
 
 document.addEventListener('change', e => {
@@ -399,11 +497,13 @@ document.addEventListener('click', e => {
   act(async () => {
     if (d.tab) { S.tab = d.tab; flash(''); }
     else if (d.g) { flash(''); await openGroup(d.g); }
-    else if (t.id === 'back') { S.view = 'home'; S.report = null; flash(''); await loadHome(); }
+    else if (t.id === 'back') { S.view = 'home'; S.report = null; S.stats = null; flash(''); await loadHome(); }
     else if (t.id === 'logout') { S.tok = ''; store.set('tok', ''); S.view = 'home'; S.me = null; flash(''); }
     else if (t.id === 'gohome') { S.newTok = null; S.view = 'home'; S.pairing = null; await loadHome(); }
     else if (t.id === 'dl') { await startInstall(); }
     else if (t.id === 'editmail') { e.preventDefault(); S.editMail = true; }
+    else if (t.id === 'bfgo') { await rpc('request_backfill', {p_token: S.tok}); S.view = 'home'; await loadHome(); flash('Demande envoyée à ton agent.', true); }
+    else if (t.id === 'gobilan') { S.view = 'bilan'; S.stats = null; flash(''); await loadStats(); }
     else if (t.id === 'goinstall') { S.view = 'install'; S.pairing = null; flash(''); }
     else if (t.id === 'copyinv') {
       const txt = inviteLink(S.report.groupe.invitation);

@@ -87,6 +87,14 @@ Une coche verte signifie que c'est en ligne.
 
 Si tu modifies `supabase/schema.sql`, relance-le aussi dans Supabase (**SQL Editor**, puis **Run**).
 
+## Bilan de l'historique (v0.9)
+
+Dans son espace, chaque joueur peut cliquer sur **Analyser mon historique**. Son agent reçoit la demande en moins d'une minute, relit en arrière-plan tous ses fichiers Space KO, quelle que soit leur date (dossiers Winamax, PokerTracker 4 « Processed » et dossiers ajoutés), puis envoie uniquement les KO et les tournois. Une barre d'avancement s'affiche, et le bilan se remplit au fur et à mesure.
+
+Le bilan, visible par le joueur seul, contient : ce que ses multiplicateurs lui ont rapporté ou coûté par rapport à leur moyenne (en € et en buy-ins), son rang de chance (ses KO rejoués des milliers de fois avec la table Winamax), ses multiplicateurs tirés face à ceux attendus, la courbe mois par mois et le détail par buy-in.
+
+Les KO anciens ne comptent dans aucune pool : seuls ceux joués après l'arrivée dans un groupe y entrent. La relecture ne crée jamais de doublon, même relancée. Les KO de la toute dernière main d'un tournoi gagné restent sans multiplicateur tant que le token du vainqueur n'est pas traité.
+
 ## E-mails (v0.8)
 
 L'e-mail est demandé à l'inscription. Il sert à trois choses : le **lien de connexion** (plus besoin de jeton pour changer d'appareil), le **mail de bienvenue** automatique et, pour ceux qui ont coché la case, les **nouveautés**. Les anciens comptes voient un bandeau « Ajoute ton e-mail » dans leur espace.

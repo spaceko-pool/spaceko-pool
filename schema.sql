@@ -1,5 +1,6 @@
 -- =====================================================================
--- Space KO Pool v0.8 - e-mails (récupération de compte par lien, bienvenue, consentement newsletter)
+-- Space KO Pool v0.9 - bilan de l'historique (relecture de tous les fichiers, chance bounty)
+--                      + v0.8 : e-mails (récupération de compte par lien, bienvenue, consentement newsletter)
 --                      + v0.7 : installation simplifiée (appairage de l'agent, pseudos détectés automatiquement)
 -- Supabase > SQL Editor > New query : coller ce fichier et cliquer Run (une seule fois).
 --
@@ -28,7 +29,7 @@ create table if not exists players (
 );
 alter table players add column if not exists cgu_version text;
 alter table players add column if not exists cgu_accepted_at timestamptz;
-insert into settings values ('cgu_version', '2026-11-28.2') on conflict (key) do update set value = excluded.value;
+insert into settings values ('cgu_version', '2026-11-30') on conflict (key) do update set value = excluded.value;
 -- e-mail : obligatoire à l'inscription (v0.8), jamais visible des autres membres
 alter table players add column if not exists email text;
 alter table players add column if not exists email_verified_at timestamptz;      -- a cliqué un lien reçu
@@ -150,6 +151,10 @@ create table if not exists kos (
   unique (reporter_id, joueur, tid, hand_id, victim_hash)
 );
 create index if not exists kos_reporter_ts on kos(reporter_id, hand_ts);
+-- v0.9 : bilan de l'historique
+alter table kos add column if not exists hist boolean not null default false;   -- envoyé par la relecture de l'historique
+alter table players add column if not exists backfill_requested_at timestamptz;
+alter table players add column if not exists backfill jsonb;                       -- avancement envoyé par l'agent
 
 create table if not exists periods (
   id bigserial primary key,
@@ -254,11 +259,11 @@ language sql immutable as $$ select d::timestamp at time zone 'Europe/Paris' $$;
 create or replace function _next_day() returns timestamptz
 language sql stable as $$ select _ts((now() at time zone 'Europe/Paris')::date + 1) $$;
 
--- Réglages prêts à l'emploi. Plafond par KO = 20 x buy-in moyen du groupe.
+-- Réglages prêts à l'emploi. Plafond par KO = 100 x buy-in moyen du groupe (v0.8.1, avant : 20 x).
 drop function if exists _preset(text, numeric);
 create or replace function _preset(p_preset text, p_abi numeric, p_sans_plafond boolean default false) returns jsonb
 language plpgsql immutable as $$
-declare base jsonb; cap numeric := case when p_abi > 0 and not coalesce(p_sans_plafond, false) then round(20 * p_abi) end;
+declare base jsonb; cap numeric := case when p_abi > 0 and not coalesce(p_sans_plafond, false) then round(100 * p_abi) end;
 begin
   base := jsonb_build_object('preset', p_preset, 'abi', p_abi, 'plafond', cap, 'sans_plafond', coalesce(p_sans_plafond, false),
                              'frequence', 'hebdo', 'delai_h', 72, 'report_min', 10);
@@ -532,7 +537,7 @@ begin
     for i in 0..5 loop c := c || substr(alphabet, (get_byte(b, i) % 32) + 1, 1); end loop;
     exit when not exists(select 1 from pairing_codes where code = c);
   end loop;
-  delete from pairing_codes where player_id = pid and used_at is null;   -- un seul code actif par joueur
+  delete from pairing_codes where expires_at < now() - interval '7 days';   -- v0.8.1 : les codes encore valides restent utilisables (re-téléchargement)
   insert into pairing_codes(code, player_id) values (c, pid);
   return jsonb_build_object('code', c, 'expire', now() + interval '24 hours');
 end $$;
@@ -640,6 +645,8 @@ language sql stable security definer set search_path = public as $$
                    order by c.pseudo), '[]')
                 from pseudos c where c.player_id = _player(p_token)),
     'agent_vu', (select last_seen from agents where player_id = _player(p_token)),
+    'bilan', (select jsonb_build_object('demande', backfill_requested_at, 'avancement', backfill)
+              from players where id = _player(p_token)),
     'groupes', (select coalesce(jsonb_agg(jsonb_build_object('id', g.id, 'nom', g.name, 'role', gm.role,
                    'membres', (select count(*) from group_members x where x.group_id = g.id and x.left_at is null),
                    'depart_demande', gm.leave_requested_at is not null)
@@ -698,6 +705,8 @@ begin
         perform _resolve_pseudo(e->>'hero');
         perform _resolve_pseudo(x) from jsonb_array_elements_text(coalesce(e->'seen', '[]')) x;
       end if;
+    when 'backfill' then
+      update players set backfill = (e - 'type') || jsonb_build_object('maj', now()) where id = pid;
     when 'summary' then
       update tournaments set summary_bounty = (e->>'bounty')::numeric
       where player_id = pid and tid = e->>'tid' and pseudo = e->>'pseudo';
@@ -711,10 +720,10 @@ begin
         n_rej := n_rej + 1; continue;
       end if;
       insert into kos(reporter_id, joueur, observed, tid, hand_id, victim_hash, tournoi, buyin,
-                      prime, part, mult, cash, ev, statut, hand_ts)
+                      prime, part, mult, cash, ev, statut, hand_ts, hist)
       values (pid, e->>'joueur', not mine, e->>'tid', e->>'main', e->>'victim', e->>'tournoi', e->>'buyin',
               (e->>'prime')::numeric, (e->>'part')::numeric, (e->>'mult')::numeric, (e->>'cash')::numeric,
-              (e->>'ev')::numeric, e->>'statut', (e->>'ts')::timestamptz)
+              (e->>'ev')::numeric, e->>'statut', (e->>'ts')::timestamptz, coalesce((e->>'hist')::boolean, false))
       on conflict (reporter_id, joueur, tid, hand_id, victim_hash) do update set
         mult = coalesce(kos.mult, excluded.mult), cash = coalesce(kos.cash, excluded.cash),
         statut = case when kos.mult is null then excluded.statut else kos.statut end;
@@ -723,7 +732,54 @@ begin
       n_rej := n_rej + 1;
     end case;
   end loop;
-  return jsonb_build_object('ok', true, 'kos', n_ko, 'tournois', n_t, 'rejetes', n_rej);
+  return jsonb_build_object('ok', true, 'kos', n_ko, 'tournois', n_t, 'rejetes', n_rej,
+    'backfill', (select backfill_requested_at from players where id = pid));
+end $$;
+
+-- ---------------------------------------------------------------- bilan de l'historique (v0.9)
+-- Le joueur demande la relecture ; son agent la voit dans la réponse d'ingest (au plus 1 min) et relit tout.
+create or replace function request_backfill(p_token text) returns jsonb
+language plpgsql security definer set search_path = public as $$
+declare pid uuid := _player(p_token);
+begin
+  update players set backfill_requested_at = now(),
+    backfill = jsonb_build_object('etat', 'demande', 'maj', now()) where id = pid;
+  return jsonb_build_object('demande', now());
+end $$;
+
+create or replace function _buyin_total(b text) returns numeric
+language sql immutable as $$
+  select round(sum(x[1]::numeric), 2) from regexp_matches(coalesce(b, ''), '([0-9]+(?:\.[0-9]+)?)', 'g') x
+$$;
+
+-- Bilan personnel : uniquement les KO que l'agent du joueur a envoyés pour ses propres pseudos
+create or replace function my_stats(p_token text) returns jsonb
+language plpgsql stable security definer set search_path = public as $$
+declare pid uuid := _player(p_token);
+begin
+  return (with k as (
+    select k.* from kos k
+    where k.reporter_id = pid and not k.observed
+      and k.joueur in (select pseudo from pseudos where player_id = pid)
+  ), r as (select * from k where mult is not null)
+  select jsonb_build_object(
+    'demande', (select backfill_requested_at from players where id = pid),
+    'avancement', (select backfill from players where id = pid),
+    'total', (select jsonb_build_object('ko', count(*), 'cash', coalesce(round(sum(cash), 2), 0),
+                'ev', coalesce(round(sum(ev), 2), 0), 'abi', round(avg(_buyin_total(buyin)), 2),
+                'tournois', count(distinct tid), 'du', min(hand_ts), 'au', max(hand_ts)) from r),
+    'sans_mult', (select count(*) from k where mult is null),
+    'mults', (select coalesce(jsonb_agg(jsonb_build_object('mult', mult, 'n', n, 'cash', cash, 'ev', ev) order by mult), '[]')
+              from (select mult, count(*) n, round(sum(cash), 2) cash, round(sum(ev), 2) ev from r group by mult) m),
+    'mois', (select coalesce(jsonb_agg(jsonb_build_object('mois', mois, 'n', n, 'cash', cash, 'ev', ev) order by mois), '[]')
+             from (select to_char(hand_ts at time zone 'Europe/Paris', 'YYYY-MM') mois, count(*) n,
+                          round(sum(cash), 2) cash, round(sum(ev), 2) ev from r group by 1) m),
+    'buyins', (select coalesce(jsonb_agg(jsonb_build_object('buyin', bi, 'n', n, 'tournois', nt, 'cash', cash, 'ev', ev) order by bi), '[]')
+               from (select _buyin_total(buyin) bi, count(*) n, count(distinct tid) nt,
+                            round(sum(cash), 2) cash, round(sum(ev), 2) ev from r group by 1) b),
+    'evs', (select coalesce(jsonb_agg(round(ev, 2)), '[]')
+            from (select ev from r order by hand_ts desc limit 50000) e)
+  ));
 end $$;
 
 -- ---------------------------------------------------------------- vue d'un groupe (tous les membres la voient)
@@ -747,7 +803,7 @@ begin
                    'temoin', ps.witness_at is not null, 'proprietaire', coalesce(_owner(ps.pseudo) = ps.player_id, false)) order by ps.pseudo), '[]')
              from pseudos ps where ps.player_id = c.player_id) as pseudos,
           (select count(*) from kos k where k.reporter_id = c.player_id and not k.observed
-             and k.hand_ts >= d0 and k.hand_ts < d1 and k.received_at - k.hand_ts > interval '30 minutes') as envois_tardifs,
+             and not k.hist and k.hand_ts >= d0 and k.hand_ts < d1 and k.received_at - k.hand_ts > interval '30 minutes') as envois_tardifs,
           (select jsonb_build_object('dus', count(*), 'payes', count(paid_at), 'confirmes', count(confirmed_at),
                   'en_retard', count(*) filter (where paid_at is null and now() > p.closed_at
                      + make_interval(hours => coalesce((p.rule->>'delai_h')::int, 72)))
@@ -755,7 +811,17 @@ begin
                   'delai_h', round(avg(extract(epoch from paid_at - p.closed_at) / 3600)::numeric, 1))
              from transfers t join periods p on p.id = t.period_id
              where t.from_player = c.player_id and t.group_id = p_group) as fiabilite
-        from _calc(p_group, d0, d1) c left join agents a on a.player_id = c.player_id) c),
+        from (
+          -- v0.8.4 : tous les membres actuels sont listés, même ceux dont l'arrivée compte à partir de demain
+          select m.player_id, pl.name, m.role, m.joined_at as depuis,
+                 coalesce(k.kos, 0) as kos, coalesce(k.non_resolus, 0) as non_resolus, coalesce(k.en_attente, 0) as en_attente,
+                 coalesce(k.cash, 0) as cash, coalesce(k.ev, 0) as ev, coalesce(k.n_hits, 0) as n_hits,
+                 coalesce(k.base_pool, 0) as base_pool, coalesce(k.verse, 0) as verse, coalesce(k.recu, 0) as recu,
+                 coalesce(k.net, 0) as net
+          from group_members m join players pl on pl.id = m.player_id
+          left join _calc(p_group, d0, d1) k on k.player_id = m.player_id
+          where m.group_id = p_group and (m.left_at is null or m.left_at > d0)
+        ) c left join agents a on a.player_id = c.player_id) c),
     'verifications', (select coalesce(jsonb_agg(row_to_json(v) order by v.hand_ts desc), '[]') from (
         select o.name as membre, w.joueur as pseudo, r.name as vu_par, w.tournoi, w.hand_id as main,
                w.mult as mult_observe, d.mult as mult_declare, w.hand_ts,
@@ -849,13 +915,19 @@ begin
   if not found then raise exception 'virement introuvable ou ne te concernant pas'; end if;
 end $$;
 
+
+-- v0.8.1 : les groupes restés au plafond par défaut (20 x buy-in) passent à 100 x
+update groups set rule = jsonb_set(rule, '{plafond}', to_jsonb(round(100 * (rule->>'abi')::numeric)))
+where rule ? 'abi' and (rule->>'abi')::numeric > 0 and rule->>'plafond' is not null
+  and (rule->>'plafond')::numeric = round(20 * (rule->>'abi')::numeric);
+
 -- ---------------------------------------------------------------- droits
 -- nécessaire pour appeler les fonctions via l'API (sans danger : les tables restent fermées)
 grant usage on schema public to anon, authenticated;
 revoke all on all tables in schema public from anon, authenticated;
 revoke execute on all functions in schema public from public, anon, authenticated;
 grant execute on function register(text, text[], text, text, text, boolean), cgu_version(),
-  request_login(text), redeem_login(text, text), set_email(text, text, boolean), add_pseudo(text, text),
+  request_login(text), redeem_login(text, text), set_email(text, text, boolean), request_backfill(text), my_stats(text), add_pseudo(text, text),
   create_pairing(text), pair(text, text),
   create_group(text, text, text, numeric, boolean),
   join_group(text, text), leave_group(text, uuid), admin_group(text, uuid, text, jsonb), my_groups(text),

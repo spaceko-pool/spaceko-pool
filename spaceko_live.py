@@ -43,7 +43,7 @@ MULTS = sorted(PAYTABLE)
 TOL = 0.011
 SCAN_FAST, SCAN_FULL, FLUSH_EVERY, HELLO_EVERY, CONFIG_EVERY = (
     float(os.environ.get('SPACEKO_FAST', 2)), float(os.environ.get('SPACEKO_FULL', 15)), 5, 60, 600)
-FIRST_RUN_LOOKBACK_H = 24        # fichier découvert : relu en entier s'il a été modifié dans les 24 dernières heures
+FIRST_RUN_LOOKBACK_H = 48        # fichier découvert : relu en entier s'il a été modifié dans les 48 dernières heures
 PENDING_TIMEOUT_H = 12          # KO sans main suivante ni summary : envoyé tel quel après 12 h
 FORGET_TOURNAMENT_DAYS = 3
 
@@ -303,13 +303,14 @@ def watch_roots(cfg):
     return [r for r in roots if r.exists()]
 
 
-RE_TOURNEY_FILE = re.compile(r'\d{6,}_+real_', re.I)
+RE_TOURNEY_FILE = re.compile(r'\d{6,}\)?[_ ]+real_', re.I)   # « OUTERSPACE(1211044610)_real_… » (avec ou sans parenthèses)
 
 
 def is_spaceko(name):
     """Historique de tournoi en argent réel (ex. ..._OUTERSPACE1211044610_real_holdem_no-limit.txt).
     Beaucoup de Space KO n'ont pas « Space KO » dans leur nom : le format est reconnu dans les mains."""
-    return name.lower().endswith('.txt') and bool(RE_TOURNEY_FILE.search(name))
+    return name.lower().endswith('.txt') and (bool(RE_TOURNEY_FILE.search(name))
+                                              or 'SPACE KO' in name.upper().replace('_', ' '))
 
 
 def scan(roots):
@@ -384,18 +385,110 @@ class Watcher:
 
     def _summary(self, path):
         text = Path(path).read_text(encoding='utf-8', errors='replace')
-        totals = defaultdict(float)
-        player = {}
-        for blk in text.split('Winamax Poker - Tournament summary')[1:]:
-            if (i := RE_SUM_ID.search('Tournament summary' + blk)):
-                b = RE_SUM_BOUNTY.search(blk)
-                p = RE_SUM_PLAYER.search(blk)
-                totals[i['tid']] += float(b['b']) if b else 0.0
-                if p:
-                    player[i['tid']] = p['p'].strip()
-        for tid, tot in totals.items():
-            if tid in player:
-                self.engine.summary(tid, player[tid], round(tot, 2))
+        for tid, (player, tot) in parse_summary(text).items():
+            self.engine.summary(tid, player, tot)
+
+
+def parse_summary(text):
+    """Fichier summary -> {tid: (pseudo du héros, total des primes gagnées)}."""
+    totals = defaultdict(float)
+    player = {}
+    for blk in text.split('Winamax Poker - Tournament summary')[1:]:
+        if (i := RE_SUM_ID.search('Tournament summary' + blk)):
+            b = RE_SUM_BOUNTY.search(blk)
+            p = RE_SUM_PLAYER.search(blk)
+            totals[i['tid']] += float(b['b']) if b else 0.0
+            if p:
+                player[i['tid']] = p['p'].strip()
+    return {tid: (player[tid], round(tot, 2)) for tid, tot in totals.items() if tid in player}
+
+
+# =============================================================== bilan : relecture de tout l'historique
+class Backfill:
+    """À la demande du joueur (bouton « Analyser mon historique »), relit tous ses fichiers Space KO,
+    quelle que soit leur date, par petites tranches pour ne pas gêner son grind. Seuls les KO et les
+    tournois sont envoyés (marqués « historique ») ; le serveur ignore les doublons."""
+
+    def __init__(self, state, up, live):
+        self.s = state.setdefault('backfill', {})
+        self.up, self.live = up, live
+        self.files = None
+
+    def wanted(self, req):
+        return bool(req) and self.files is None and req != self.s.get('fait')
+
+    def start(self, req, roots):
+        lst = []
+        for name, path in scan(roots).items():
+            try:
+                lst.append((os.stat(path).st_mtime, 'summary' in name.lower(), path))
+            except OSError:
+                continue
+        lst.sort()                                   # du plus ancien au plus récent, résumé après les mains
+        self.files = [p for _, _, p in lst]
+        self.req, self.total, self.done, self.ko, self.buf = req, len(self.files), 0, 0, []
+        self.eng = Engine({}, self._collect)
+        self.eng.salt = self.live.salt               # même empreinte des victimes que l'agent en direct
+        self.debut, self.last_prog = now_utc().isoformat(), 0
+        log.info("relecture de l'historique : %d fichiers", self.total)
+        self._progress('en_cours')
+
+    def _collect(self, ev):
+        if ev['type'] == 'hand_obs':
+            return
+        if ev['type'] == 'ko':
+            ev['hist'] = True
+            self.ko += 1
+        self.buf.append(ev)
+
+    def _progress(self, etat):
+        self.last_prog = time.time()
+        self.up.push(dict(type='backfill', etat=etat, total=self.total, done=self.done, ko=self.ko, debut=self.debut))
+
+    def step(self, budget=0.4):
+        if self.files is None:
+            return
+        t0 = time.time()
+        while self.files and time.time() - t0 < budget and len(self.up.queue) < 5000:
+            path = self.files.pop(0)
+            try:
+                text = Path(path).read_text(encoding='utf-8', errors='replace')
+            except OSError:
+                text = ''
+            if 'summary' in Path(path).name.lower():
+                for tid, (player, tot) in parse_summary(text).items():
+                    self.eng.summary(tid, player, tot)
+            else:
+                for blk in split_complete(text + '\n\n\n')[0]:
+                    h = parse_hand(blk)
+                    if h:
+                        self.eng.process(h)
+                for t in self.eng.t.values():
+                    t['seen'] = []                   # chaque fichier n'est lu qu'une fois : on libère la mémoire
+            self.done += 1
+        if self.buf:
+            self.up.push_many(self.buf)
+            self.buf = []
+        if not self.files:
+            self._finish()
+        elif time.time() - self.last_prog > 5:
+            self._progress('en_cours')
+
+    def _finish(self):
+        for tid, t in self.eng.t.items():
+            for p, ps in t['players'].items():
+                for k in ps['pending']:
+                    self.eng._ko_event(tid, t, p, k, None, 'sans_main_suivante')
+                ps['pending'] = []
+            if t.get('reported') != t['hands']:
+                self.eng._tournament_event(tid, t)
+        if self.buf:
+            self.up.push_many(self.buf)
+            self.buf = []
+        self._progress('fini')
+        log.info("relecture de l'historique terminée : %d fichiers, %d KO", self.total, self.ko)
+        self.s['fait'] = self.req
+        self.files, self.eng = None, None
 
 
 # =============================================================== envoi au serveur
@@ -413,6 +506,7 @@ class Uplink:
         self.fail = 0
         self.next_try = 0
         self.status = {'phase': 'demarrage', 'last_send': None}
+        self.backfill_req = None          # demande de relecture de l'historique (réponse du serveur)
 
     def rpc(self, fn, payload, timeout=15):
         req = urllib.request.Request(self.url + fn, data=json.dumps(payload).encode(), method='POST',
@@ -424,6 +518,10 @@ class Uplink:
         self.queue.append(ev)
         self.save()
 
+    def push_many(self, evs):
+        self.queue.extend(evs)
+        self.save()
+
     def save(self):
         tmp = self.qpath.with_suffix('.tmp')
         tmp.write_text(json.dumps(self.queue, ensure_ascii=False), encoding='utf-8')
@@ -432,9 +530,10 @@ class Uplink:
     def flush(self):
         if not self.queue or time.time() < self.next_try:
             return
-        batch = self.queue[:200]
+        batch = self.queue[:200 if len(self.queue) < 1000 else 500]
         try:
-            res = self.rpc('ingest', {'p_token': self.token, 'p_events': batch})
+            res = self.rpc('ingest', {'p_token': self.token, 'p_events': batch}, timeout=30)
+            self.backfill_req = (res or {}).get('backfill')
             self.queue = self.queue[len(batch):]
             self.save()
             self.fail = 0
@@ -562,6 +661,15 @@ def single_instance(lock_path):
     return fh
 
 
+def clean_env():
+    """Environnement sans les variables internes de PyInstaller : sinon le nouvel agent lancé par
+    l'installateur croit être un sous-processus de l'ancien et cherche python311.dll dans son dossier
+    temporaire, déjà supprimé (« Failed to load Python DLL »)."""
+    env = {k: v for k, v in os.environ.items() if not k.upper().startswith(('_MEI', '_PYI'))}
+    env['PYINSTALLER_RESET_ENVIRONMENT'] = '1'
+    return env
+
+
 def update_loop(web_url, stop_evt, first_delay=120, every=6 * 3600):
     """Vérifie {web_url}/version.json ; si une version plus récente existe, lance l'installateur
     en mode silencieux (il remplace le programme puis le relance) et arrête l'agent."""
@@ -581,7 +689,8 @@ def update_loop(web_url, stop_evt, first_delay=120, every=6 * 3600):
                 f.write(r.read())
             log.info('mise à jour vers la version %s', info['version'])
             flags = 0x00000008 if os.name == 'nt' else 0   # DETACHED_PROCESS
-            subprocess.Popen([str(dst), '/VERYSILENT', '/SUPPRESSMSGBOXES', '/NORESTART'], close_fds=True, creationflags=flags)
+            subprocess.Popen([str(dst), '/VERYSILENT', '/SUPPRESSMSGBOXES', '/NORESTART'], close_fds=True,
+                             creationflags=flags, env=clean_env())
             stop_evt.set()
             return
         except Exception as e:
@@ -711,6 +820,7 @@ def main():
         log.info('agent v%s démarré, dossiers : %s', VERSION, ', '.join(map(str, roots)) or 'aucun')
         t_full = t_flush = t_hello = 0
         t_cfg = time.time()
+        backfill = Backfill(state, up, engine)
         max_loops = int(os.environ.get('SPACEKO_MAX_LOOPS', '0'))  # pour les tests
         loops = 0
         while not stop_evt.is_set():
@@ -730,9 +840,12 @@ def main():
                 if now - t_cfg >= CONFIG_EVERY:
                     load_config()
                     t_cfg = now
-                if now - t_flush >= FLUSH_EVERY:
+                if now - t_flush >= FLUSH_EVERY or len(up.queue) > 1000:
                     up.flush()
                     t_flush = now
+                if backfill.wanted(up.backfill_req):
+                    backfill.start(up.backfill_req, roots)
+                backfill.step()
                 tmp = state_path.with_suffix('.tmp')
                 tmp.write_text(json.dumps(state, ensure_ascii=False), encoding='utf-8')
                 os.replace(tmp, state_path)
