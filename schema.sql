@@ -1,5 +1,5 @@
 -- =====================================================================
--- Space KO Pool v0.9 - bilan de l'historique (relecture de tous les fichiers, chance bounty)
+-- Space KO Pool v0.9.3 - bilan de l'historique (relecture par l'agent, ou import des fichiers depuis le site)
 --                      + v0.8 : e-mails (récupération de compte par lien, bienvenue, consentement newsletter)
 --                      + v0.7 : installation simplifiée (appairage de l'agent, pseudos détectés automatiquement)
 -- Supabase > SQL Editor > New query : coller ce fichier et cliquer Run (une seule fois).
@@ -153,6 +153,8 @@ create table if not exists kos (
 create index if not exists kos_reporter_ts on kos(reporter_id, hand_ts);
 -- v0.9 : bilan de l'historique
 alter table kos add column if not exists hist boolean not null default false;   -- envoyé par la relecture de l'historique
+-- v0.9.3 : importé depuis le site (fichiers déposés par le joueur) : bilan personnel uniquement, jamais dans les règlements
+alter table kos add column if not exists web boolean not null default false;
 alter table players add column if not exists backfill_requested_at timestamptz;
 alter table players add column if not exists backfill jsonb;                       -- avancement envoyé par l'agent
 
@@ -298,7 +300,7 @@ with r as (
   select m.player_id, m.name, m.role,
     count(k.mult)::int as kos,
     (count(k.id) - count(k.mult))::int as non_resolus,
-    (select count(*) from kos x where x.reporter_id = m.player_id and not x.observed
+    (select count(*) from kos x where x.reporter_id = m.player_id and not x.observed and not x.web
        and x.hand_ts >= greatest(d0, m.joined_at) and x.hand_ts < least(d1, m.left_at)
        and _owner(x.joueur) is distinct from m.player_id)::int as en_attente,
     coalesce(sum(k.cash), 0) as cash,
@@ -307,7 +309,7 @@ with r as (
     coalesce(sum(least(k.cash, coalesce(p.plafond, k.cash))) filter (where k.mult >= p.seuil), 0) as hits_cash,
     coalesce(sum(least(k.cash, k.ev + coalesce(p.plafond, k.cash))), 0) as eff_cash
   from m cross join p
-  left join kos k on k.reporter_id = m.player_id and not k.observed
+  left join kos k on k.reporter_id = m.player_id and not k.observed and not k.web
                  and k.hand_ts >= greatest(d0, m.joined_at) and k.hand_ts < least(d1, m.left_at)
                  and _owner(k.joueur) = m.player_id
   group by m.player_id, m.name, m.role, m.joined_at, m.left_at
@@ -645,8 +647,9 @@ language sql stable security definer set search_path = public as $$
                    order by c.pseudo), '[]')
                 from pseudos c where c.player_id = _player(p_token)),
     'agent_vu', (select last_seen from agents where player_id = _player(p_token)),
-    'bilan', (select jsonb_build_object('demande', backfill_requested_at, 'avancement', backfill)
-              from players where id = _player(p_token)),
+    'bilan', (select jsonb_build_object('demande', backfill_requested_at, 'avancement', backfill,
+                'ko', (select count(*) from kos k where k.reporter_id = pl.id and not k.observed and k.hist))
+              from players pl where pl.id = _player(p_token)),
     'groupes', (select coalesce(jsonb_agg(jsonb_build_object('id', g.id, 'nom', g.name, 'role', gm.role,
                    'membres', (select count(*) from group_members x where x.group_id = g.id and x.left_at is null),
                    'depart_demande', gm.leave_requested_at is not null)
@@ -726,7 +729,8 @@ begin
               (e->>'ev')::numeric, e->>'statut', (e->>'ts')::timestamptz, coalesce((e->>'hist')::boolean, false))
       on conflict (reporter_id, joueur, tid, hand_id, victim_hash) do update set
         mult = coalesce(kos.mult, excluded.mult), cash = coalesce(kos.cash, excluded.cash),
-        statut = case when kos.mult is null then excluded.statut else kos.statut end;
+        statut = case when kos.mult is null then excluded.statut else kos.statut end,
+        web = false;                                  -- KO importé depuis le site puis confirmé par l'agent
       n_ko := n_ko + 1;
     else
       n_rej := n_rej + 1;
@@ -751,6 +755,37 @@ create or replace function _buyin_total(b text) returns numeric
 language sql immutable as $$
   select round(sum(x[1]::numeric), 2) from regexp_matches(coalesce(b, ''), '([0-9]+(?:\.[0-9]+)?)', 'g') x
 $$;
+
+-- v0.9.3 : import depuis le site. Le navigateur du joueur analyse ses fichiers et n'envoie que ses KO
+-- (jamais les mains ni les pseudos des adversaires, seulement leur empreinte). Ces KO servent au bilan
+-- personnel, pas aux règlements des groupes (colonne web, exclue de _calc).
+create or replace function import_history(p_token text, p_pseudos text[], p_kos jsonb) returns jsonb
+language plpgsql security definer set search_path = public as $$
+declare pid uuid := _player(p_token); ok text[]; n int := 0; nv int := 0; x text;
+begin
+  if jsonb_typeof(p_kos) <> 'array' or jsonb_array_length(p_kos) > 2000 then
+    raise exception 'lot invalide (2000 KO au plus par envoi)';
+  end if;
+  foreach x in array coalesce(p_pseudos, '{}') loop
+    perform _auto_claim(pid, x);
+  end loop;
+  select array_agg(pseudo) into ok from pseudos where player_id = pid and pseudo = any(coalesce(p_pseudos, '{}'));
+  with ins as (
+    insert into kos(reporter_id, joueur, observed, tid, hand_id, victim_hash, tournoi, buyin,
+                    prime, part, mult, cash, ev, statut, hand_ts, hist, web)
+    select pid, e->>'joueur', false, e->>'tid', e->>'main', e->>'victim', left(e->>'tournoi', 120), left(e->>'buyin', 40),
+           (e->>'prime')::numeric, (e->>'part')::numeric, (e->>'mult')::numeric, (e->>'cash')::numeric,
+           (e->>'ev')::numeric, e->>'statut', (e->>'ts')::timestamptz, true, true
+    from jsonb_array_elements(p_kos) e
+    where e->>'joueur' = any(coalesce(ok, '{}'))
+      and ((e->>'mult') is null or (e->>'mult')::numeric in (0.4, 1, 2, 3, 10, 100))
+    on conflict (reporter_id, joueur, tid, hand_id, victim_hash) do update set
+      mult = coalesce(kos.mult, excluded.mult), cash = coalesce(kos.cash, excluded.cash),
+      statut = case when kos.mult is null then excluded.statut else kos.statut end
+    returning (xmax = 0) as nouveau)
+  select count(*), count(*) filter (where nouveau) into n, nv from ins;
+  return jsonb_build_object('ok', true, 'kos', n, 'nouveaux', nv, 'pseudos', coalesce(to_jsonb(ok), '[]'));
+end $$;
 
 -- Bilan personnel : uniquement les KO que l'agent du joueur a envoyés pour ses propres pseudos
 create or replace function my_stats(p_token text) returns jsonb
@@ -835,7 +870,7 @@ begin
         join group_members go on go.group_id = p_group and go.player_id = o.id
         join group_members gr on gr.group_id = p_group and gr.player_id = w.reporter_id
         join players r on r.id = w.reporter_id
-        left join kos d on d.reporter_id = o.id and not d.observed and d.joueur = w.joueur
+        left join kos d on d.reporter_id = o.id and not d.observed and not d.web and d.joueur = w.joueur
                        and d.tid = w.tid and d.hand_id = w.hand_id and d.victim_hash = w.victim_hash
         where w.observed and w.hand_ts >= d0 and w.hand_ts < d1
           and w.hand_ts >= go.joined_at and w.hand_ts < coalesce(go.left_at, 'infinity')) v),
@@ -927,7 +962,7 @@ grant usage on schema public to anon, authenticated;
 revoke all on all tables in schema public from anon, authenticated;
 revoke execute on all functions in schema public from public, anon, authenticated;
 grant execute on function register(text, text[], text, text, text, boolean), cgu_version(),
-  request_login(text), redeem_login(text, text), set_email(text, text, boolean), request_backfill(text), my_stats(text), add_pseudo(text, text),
+  request_login(text), redeem_login(text, text), set_email(text, text, boolean), request_backfill(text), my_stats(text), import_history(text, text[], jsonb), add_pseudo(text, text),
   create_pairing(text), pair(text, text),
   create_group(text, text, text, numeric, boolean),
   join_group(text, text), leave_group(text, uuid), admin_group(text, uuid, text, jsonb), my_groups(text),

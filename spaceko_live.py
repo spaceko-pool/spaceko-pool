@@ -905,7 +905,7 @@ def main():
                     up.flush()
                     t_flush = now
                 if backfill.wanted(up.backfill_req):
-                    backfill.start(up.backfill_req, roots, cfg['extra_folders'])
+                    backfill.start(up.backfill_req, watch_roots(cfg), cfg['extra_folders'])   # dossiers à jour (ajout récent)
                 backfill.step()
                 tmp = state_path.with_suffix('.tmp')
                 tmp.write_text(json.dumps(state, ensure_ascii=False), encoding='utf-8')
