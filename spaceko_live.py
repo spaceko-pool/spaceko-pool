@@ -313,19 +313,28 @@ def is_spaceko(name):
                                               or 'SPACE KO' in name.upper().replace('_', ' '))
 
 
-def scan(roots):
+def _norm(p):
+    return os.path.normcase(os.path.abspath(str(p)))
+
+
+def scan(roots, loose=()):
     """Tous les fichiers Space KO des dossiers surveillés, sous-dossiers compris.
+    Dans les dossiers ajoutés par le joueur (loose), tous les .txt sont lus : un export de tracker
+    (ex. Pokstats : WINAMAX_1.txt, WINAMAX_2.txt…) mélange plusieurs tournois dans un même fichier.
     (On ne filtre pas sur la date des dossiers : sous Windows, un dossier ne change pas de date
     quand un fichier qu'il contient est modifié.)"""
+    loose = {_norm(x) for x in loose}
     found = {}
-    stack = list(roots)
+    stack = [(str(r), _norm(r) in loose) for r in roots]
     while stack:
-        d = stack.pop()
+        d, lz = stack.pop()
         try:
             with os.scandir(d) as it:
                 for e in it:
                     if e.is_dir(follow_symlinks=False):
-                        stack.append(e.path)
+                        stack.append((e.path, lz))
+                    elif lz and e.name.lower().endswith('.txt'):
+                        found[e.path] = e.path       # clé = chemin : deux exports peuvent avoir les mêmes noms
                     elif is_spaceko(e.name):
                         found[e.name] = e.path
         except OSError:
@@ -334,14 +343,15 @@ def scan(roots):
 
 
 class Watcher:
-    def __init__(self, state, engine, first_run):
+    def __init__(self, state, engine, first_run, loose=()):
         self.f = state.setdefault('files', {})
+        self.loose = loose
         self.engine = engine
         self.paths = {}
         self.first_run = first_run
 
     def full_scan(self, roots):
-        found = scan(roots)
+        found = scan(roots, self.loose)
         for name, path in found.items():
             if name not in self.f:
                 try:
@@ -403,6 +413,21 @@ def parse_summary(text):
     return {tid: (player[tid], round(tot, 2)) for tid, tot in totals.items() if tid in player}
 
 
+RE_TS = re.compile(rb'(\d{4})/(\d{2})/(\d{2}) (\d{2}):(\d{2}):(\d{2})')
+
+
+def first_hand_time(path):
+    """Date de la première main d'un fichier (sinon date de modification), pour trier l'historique."""
+    with open(path, 'rb') as fh:
+        m = RE_TS.search(fh.read(600))
+    if m:
+        try:
+            return datetime(*map(int, m.groups()), tzinfo=timezone.utc).timestamp()
+        except ValueError:
+            pass
+    return os.stat(path).st_mtime
+
+
 # =============================================================== bilan : relecture de tout l'historique
 class Backfill:
     """À la demande du joueur (bouton « Analyser mon historique »), relit tous ses fichiers Space KO,
@@ -417,14 +442,16 @@ class Backfill:
     def wanted(self, req):
         return bool(req) and self.files is None and req != self.s.get('fait')
 
-    def start(self, req, roots):
+    def start(self, req, roots, loose=()):
         lst = []
-        for name, path in scan(roots).items():
+        for name, path in scan(roots, loose).items():
             try:
-                lst.append((os.stat(path).st_mtime, 'summary' in name.lower(), path))
+                lst.append(('summary' in Path(path).name.lower(), first_hand_time(path), path))
             except OSError:
                 continue
-        lst.sort()                                   # du plus ancien au plus récent, résumé après les mains
+        # Mains dans l'ordre chronologique (un export de tracker répartit un même tournoi sur plusieurs
+        # fichiers : l'ordre compte), puis tous les summaries, quand chaque tournoi est déjà connu.
+        lst.sort()
         self.files = [p for _, _, p in lst]
         self.req, self.total, self.done, self.ko, self.buf = req, len(self.files), 0, 0, []
         self.eng = Engine({}, self._collect)
@@ -711,7 +738,23 @@ def status_text(up, engine):
     return "Connecté · en attente d'un Space KO"
 
 
-def run_tray(up, engine, web_url, log_path, stop_evt, welcome=None):
+def gui_pick_folder():
+    try:
+        import tkinter as tk
+        from tkinter import filedialog
+        root = tk.Tk()
+        root.withdraw()
+        root.attributes('-topmost', True)
+        d = filedialog.askdirectory(parent=root, mustexist=True,
+                                    title="Dossier qui contient tes historiques (ex. export Pokstats)")
+        root.destroy()
+        return str(Path(d)) if d else None
+    except Exception:
+        log.exception('choix du dossier impossible')
+        return None
+
+
+def run_tray(up, engine, web_url, log_path, stop_evt, welcome=None, add_folder=None):
     """Icône près de l'horloge (Windows). Renvoie False si l'icône n'est pas disponible."""
     try:
         import pystray
@@ -734,6 +777,8 @@ def run_tray(up, engine, web_url, log_path, stop_evt, welcome=None):
     icon = pystray.Icon('SpaceKOPool', img('demarrage'), 'Space KO Pool', menu=pystray.Menu(
         pystray.MenuItem(lambda _i: status_text(up, engine), None, enabled=False),
         pystray.MenuItem('Ouvrir mon espace', lambda: webbrowser.open(web_url), default=True),
+        pystray.MenuItem("Ajouter un dossier d'historiques…",
+                         lambda: threading.Thread(target=add_folder, daemon=True).start() if add_folder else None),
         pystray.MenuItem('Ouvrir le journal', lambda: os.startfile(log_path) if os.name == 'nt' else None),
         pystray.MenuItem('Quitter', quit_)))
 
@@ -791,7 +836,23 @@ def main():
     state = json.loads(state_path.read_text(encoding='utf-8')) if not first_run else {}
     up = Uplink(cfg, base / 'queue.json')
     engine = Engine(state, up.push)
-    watcher = Watcher(state, engine, first_run)
+    watcher = Watcher(state, engine, first_run, cfg['extra_folders'])
+
+    def add_folder():
+        """Menu de l'icône : le joueur ajoute un dossier (export Pokstats, archive de tracker…)."""
+        d = gui_pick_folder()
+        if not d:
+            return
+        if _norm(d) not in {_norm(x) for x in cfg['extra_folders']}:
+            cfg['extra_folders'].append(d)
+            saved = {k: v for k, v in cfg.items() if k in ('jeton', 'extra_folders')}
+            cfg_path.write_text(json.dumps(saved, indent=2, ensure_ascii=False), encoding='utf-8')
+        log.info('dossier ajouté : %s', d)
+        deja = state.setdefault('backfill', {}).pop('fait', None)   # bilan déjà fait : relancé avec ce dossier
+        gui_message("Dossier ajouté : " + d + "\n\n" + (
+            "Ton bilan est relancé automatiquement avec ce dossier : l'avancement s'affiche dans ton espace "
+            "d'ici une minute." if deja else
+            "Pour y relire ton historique, clique sur « Analyser mon historique » dans ton espace."))
 
     def load_config():
         try:
@@ -844,7 +905,7 @@ def main():
                     up.flush()
                     t_flush = now
                 if backfill.wanted(up.backfill_req):
-                    backfill.start(up.backfill_req, roots)
+                    backfill.start(up.backfill_req, roots, cfg['extra_folders'])
                 backfill.step()
                 tmp = state_path.with_suffix('.tmp')
                 tmp.write_text(json.dumps(state, ensure_ascii=False), encoding='utf-8')
@@ -861,7 +922,7 @@ def main():
     worker.start()
     threading.Thread(target=update_loop, args=(cfg['web_url'], stop_evt), daemon=True).start()
     if '--console' in args or not run_tray(up, engine, cfg['web_url'], base / 'agent.log', stop_evt,
-                                           welcome=cfg.get('_vient_d_etre_appaire')):
+                                           welcome=cfg.get('_vient_d_etre_appaire'), add_folder=add_folder):
         if cfg.get('_vient_d_etre_appaire') and os.name == 'nt':
             gui_message(f"Installation terminée : agent relié au compte {cfg['_vient_d_etre_appaire']}.")
         worker.join()
