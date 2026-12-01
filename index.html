@@ -245,7 +245,10 @@ function SKP_WORKER() {
       let ps = t.players.get(p); if (!ps) t.players.set(p, ps = {last: null, pending: []});
       if (ps.last !== null) {
         const delta = r2(cur - ps.last);
-        if (ps.pending.length) { this.resolve(h.tid, t, p, ps.pending, delta); ps.pending = []; }
+        // faux KO : l'adversaire « à tapis » couvrait le joueur, il est encore assis à la main suivante
+        if (ps.pending.length) ps.pending = ps.pending.filter(k => !h.seats.has(k.victim));
+        if (ps.pending.length && delta <= 0) ps.pending = [];   // aucune prime touchée : pas un KO
+        else if (ps.pending.length) { this.resolve(h.tid, t, p, ps.pending, delta); ps.pending = []; }
         else if (delta > 0) t.unexplained += delta;
       }
       ps.last = cur;

@@ -209,12 +209,21 @@ class Engine:
         seen = sorted((self.members & set(h['seats'])) - {h['hero']})
         if seen:
             self.emit(dict(type='hand_obs', main=h['handid'], tid=h['tid'], hero=h['hero'], seen=seen, ts=h['ts']))
+        alive = None
         for p in tracked:
             ps = t['players'].setdefault(p, dict(last=None, pending=[]))
             cur = h['seats'][p]
             if ps['last'] is not None:
                 delta = round(cur - ps['last'], 2)
                 if ps['pending']:
+                    # Faux KO : l'adversaire « à tapis » couvrait le joueur et a récupéré l'excédent :
+                    # il est encore assis à la main suivante. Ce n'était pas une élimination.
+                    if alive is None:
+                        alive = {self.vhash(n) for n in h['seats']}
+                    ps['pending'] = [k for k in ps['pending'] if k['victim'] not in alive]
+                if ps['pending'] and delta <= 0:
+                    ps['pending'] = []           # aucune prime touchée : pas un KO (victime changée de table)
+                elif ps['pending']:
                     self._resolve(h['tid'], t, p, ps['pending'], delta)
                     ps['pending'] = []
                 elif delta > 0 and p == t['hero']:
